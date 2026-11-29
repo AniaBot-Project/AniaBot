@@ -41,18 +41,12 @@ func sendGroupForwardReply(b bot.Bot, groupId message.QID, segments []string, me
 	forward := msgchain.Builder().GroupForward()
 	for i, seg := range segments {
 		node := msgchain.Builder().Group()
+		var lead []message.QID
 		if i == 0 {
-			for _, uid := range mentions {
-				node.Mention(uid)
-			}
-			if len(mentions) > 0 {
-				node.Text(" " + seg)
-			} else {
-				node.Text(seg)
-			}
-		} else {
-			node.Text(seg)
+			lead = mentions
 		}
+		// 文本里的 [at:id:…] 占位符解析为真实 @ 段（与首节点 @ 提及共存）
+		appendGroupReply(node, seg, lead)
 		forward.Message(sender, forwardNodeNickname, node.Build())
 	}
 	if _, success := fs.SendGroupForwardMsg(groupId, forward.Build()); !success {

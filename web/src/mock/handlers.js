@@ -139,11 +139,14 @@ function buildContextFixtures(nowSec) {
     '- web：联网搜索与网页抓取（需要 bash 工具与搜索服务商 API Key）\n' +
     '- aniabot：本 Bot 自身的使用手册（面板页面、配置键、聊天指令）'
   const scene =
-    '\n\n【当前对话场景】\n你正在一个群聊中与多位成员对话，会话 ID：qq:123456，群名：AniaBot 交流群，成员 486 人\n' +
-    '用户消息以 [nickname:昵称 id:用户ID] 开头，id 即该发言者在当前平台的用户 ID。\n\n' +
-    '【长期记忆】你拥有跨会话的长期记忆能力：对话中得知的用户称呼/偏好/重要信息应主动调用 memory_save 保存……\n\n' +
+    '\n\n【长期记忆】你拥有跨会话的长期记忆能力：对话中得知的用户称呼/偏好/重要信息、群里的约定或值得记住的事件，应主动调用 memory_save 保存……\n\n' +
+    '【知识库】你拥有知识库检索能力：遇到需要查资料、或用户询问知识库中应有文档的问题时，先调用 kb_search 检索……\n\n' +
     '【任务编排与时间预算】\n1. 判断任务规模：预计需要 3 步以上工具调用、超过 1 分钟时，直接调用 subagent_run 委派给子代理后台执行。\n' +
-    '2. 委派后不要等待、不要轮询。\n3. 多个互相独立的子任务，必须放在同一条回复里并行启动。'
+    '2. 委派后不要等待、不要轮询。\n3. 多个互相独立的子任务，必须放在同一条回复里并行启动。\n\n' +
+    '【消息拆分】需要把回复拆成多条消息时，用单独一行 ||| 作为分隔符（代码块内不生效）。一次建议不超过 3 条……\n\n' +
+    '【@ 指引】需要 @ 某位群成员时，直接写占位符 [at:id:用户ID]，发送时会解析为真实的 @……\n\n' +
+    '【当前对话场景】\n你正在一个群聊中与多位成员对话，会话 ID：qq:123456，群名：AniaBot 交流群，成员 486 人\n' +
+    '用户消息以 [nickname:昵称 id:用户ID] 开头，id 即该发言者在当前平台的用户 ID。'
 
   const tools = [
     contextTool('time', '获取当前时间（含日期与星期），回答依赖当前时间的问题时使用', {
@@ -245,7 +248,7 @@ function buildContextFixtures(nowSec) {
     system: [
       contextSection('prompt', '静态提示词（含会话 Prompt 覆盖）', prompt),
       contextSection('skills', '可用技能（available_skills）', skills),
-      contextSection('scene', '场景描述与编排指引', '\n\n【当前对话场景】\n你正在与一位用户私聊，对方 ID：qq:10004'),
+      contextSection('scene', '场景描述与编排指引', '\n\n【长期记忆】你拥有跨会话的长期记忆能力……\n\n【消息拆分】需要把回复拆成多条消息时，用单独一行 ||| 作为分隔符……\n\n【当前对话场景】\n你正在与一位用户私聊，对方 ID：qq:10004'),
     ],
     messages: messagesB,
     tools: [],
@@ -263,7 +266,7 @@ function buildContextFixtures(nowSec) {
     source: 'persisted',
     system: [
       contextSection('prompt', '静态提示词（含会话 Prompt 覆盖）', prompt),
-      contextSection('scene', '场景描述与编排指引', '\n\n【当前对话场景】\n你正在一个群聊中与多位成员对话，会话 ID：qq:7891011'),
+      contextSection('scene', '场景描述与编排指引', '\n\n【任务编排与时间预算】……\n\n【消息拆分】需要把回复拆成多条消息时，用单独一行 ||| 作为分隔符……\n\n【当前对话场景】\n你正在一个群聊中与多位成员对话，会话 ID：qq:7891011'),
     ],
     messages: messagesC,
     tools: [],

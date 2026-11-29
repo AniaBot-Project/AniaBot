@@ -516,18 +516,32 @@ up in a snapshot. Tests: `contextpanel_test.go`, `adminpanel/contexts_test.go`.
   conversation; at batch start the runner clears persisted history, dynamic MCP tools, spilled
   tool outputs, renews the session token and cancels background work once more as a
   race/queued-path safety net.
-- Prompt: main sessions append a dynamic "任务编排与时间预算" guide after the scene description
-  (`orchestrationGuide` in `llm.go`): delegate multi-step work to `subagent_run`, launch
-  independent subagents in the same reply, never wait/poll after delegating, keep the main
-  dialogue for decompose/summarize/report, prefer `task_handoff` over ending early when a turn
-  runs long, use `goal_create` for multi-turn objectives, and use `workflow_run` (DAG) /
-  `team_task_*` (persistent task board) for dependency-ordered or shared checklists (the guide
-  has 8 numbered items). Sub-agent / clock one-shot sessions do not get it. The sub-agent
-  prompt tells it to return a self-contained result.
+- Prompt: the scene section injected via `WithScenePrompt` (after `available_skills`, so
+  skills + fixed guides stay in the cross-session shared prefix) is assembled as **fixed
+  guides first, per-session scene last**. `buildGuidePrompt` (`llm.go`) emits separate `【…】`
+  blocks — 【长期记忆】/【知识库】 (when those managers are enabled), then
+  【任务编排与时间预算】, 【消息拆分】, 【@ 指引】; `buildScenePrompt` emits
+  【当前对话场景】 (session ID, group name/member count, sender-prefix explanation) at the end.
+  Block set is trimmed per session kind: orchestration is main-session only, sub-agents get
+  memory/KB only, the panel chat room and group sessions that use stream replies do not get
+  【@ 指引】. The orchestration guide (8 numbered items) tells the main AI to delegate
+  multi-step work to `subagent_run`, launch independent subagents in the same reply, never
+  wait/poll after delegating, keep the main dialogue for decompose/summarize/report, prefer
+  `task_handoff` over ending early when a turn runs long, use `goal_create` for multi-turn
+  objectives, and use `workflow_run` (DAG) / `team_task_*` (persistent task board) for
+  dependency-ordered or shared checklists. The sub-agent prompt tells it to return a
+  self-contained result.
 - Reply rendering: `|||` always splits a reply into multiple messages (content inside code
-  fences is exempt; in groups >3 parts are merged into one forward when the platform supports
-  it); stream replies (`stream.enable`) update a single message on platforms that support
-  edit/patch and render `|||` as a line break, falling back to one-shot.
+  fences is exempt; the guide asks for ≤3 parts, and in groups >3 parts are merged into one
+  forward when the platform supports it); stream replies (`stream.enable`) update a single
+  message on platforms that support edit/patch and render `|||` as a line break, falling back
+  to one-shot.
+- @ mentions: outside code fences, `[at:id:<QID>]` written by the AI (the same placeholder
+  `FriendlyText` shows for inbound at-segments) is parsed into a real `at` segment on every
+  group send path — final reply segments, merged-forward nodes, `SendText`/`send_message`,
+  clock pushes and proactive messages (`replyat.go`). The first reply segment still carries
+  the batch's auto-@ mentions, followed by the parsed ones. Private chat, stream display and
+  the panel chat room strip the placeholder instead (they have no real at-segment).
 - `chatconsole.go` backs the panel 试聊室: same pipeline (prompt/memory/KB/tools) but replies
   only render in the panel, are written to the query log/token stats, and don't consume quota.
 - `promptmanager.go` applies per-group/friend prompt overrides (`files.prompt_json`), hot

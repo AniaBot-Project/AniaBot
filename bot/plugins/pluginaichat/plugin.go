@@ -807,14 +807,12 @@ func (p *AIChatPlugin) processChatBatch(ctx context.Context, b bot.Bot, id messa
 		}
 		for i, seg := range segments {
 			builder := msgchain.Builder().Group()
+			var lead []message.QID
 			if i == 0 {
-				for _, uid := range mentions {
-					builder.Mention(uid)
-				}
-				builder.Text(" " + seg)
-			} else {
-				builder.Text(seg)
+				lead = mentions
 			}
+			// 文本里的 [at:id:…] 占位符解析为真实 @ 段（与自动 @ 发言人共存）
+			appendGroupReply(builder, seg, lead)
 			if _, success := b.SendGroupMsg(id, builder.Build()); success {
 				p.Logger.Info("发送文本", "group", id, "batch", len(batch), "segment", i+1, "text", seg)
 			}

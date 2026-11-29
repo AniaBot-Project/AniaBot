@@ -634,12 +634,14 @@ func (m *chatConsoleManager) systemPrompt(s *chatConsoleSession) string {
 	return p.getPromptForID(parseQID(s.info.TargetID), s.info.TargetKind == plugininfo.ChatConsoleTargetGroup)
 }
 
-// scenePrompt 生成场景描述：绑定真实会话时与线上一致（有平台外观时补充群名/人数），
-// 通用试聊则说明这是面板内的对话测试。
+// scenePrompt 生成场景段（固定指引 + 场景描述）：绑定真实会话时与线上一致
+// （有平台外观时补充群名/人数），通用试聊则说明这是面板内的对话测试。
+// 面板试聊的回复只渲染在面板里、发不出真实 @ 段，因此不注入【@ 指引】。
 func (m *chatConsoleManager) scenePrompt(s *chatConsoleSession) string {
 	p := m.plugin
+	guides := p.buildGuidePrompt(guideOptions{reply: true})
 	if s.info.TargetKind == plugininfo.ChatConsoleTargetTest {
-		return "\n\n【当前对话场景】\n你正在 Web 控制面板的「试聊室」中与管理员一对一对话，用于测试你的回复效果。" +
+		return guides + "\n\n【当前对话场景】\n你正在 Web 控制面板的「试聊室」中与管理员一对一对话，用于测试你的回复效果。" +
 			"本会话不绑定任何群聊/私聊，没有平台专属工具（主动发消息、看群成员等）与历史消息工具，只能使用基础工具。" +
 			"\n用户消息以 [nickname:昵称 id:用户ID] 开头，这里的 id 固定为 0（面板管理员）。"
 	}
@@ -652,7 +654,7 @@ func (m *chatConsoleManager) scenePrompt(s *chatConsoleSession) string {
 			b = fb
 		}
 	}
-	return p.buildScenePrompt(b, qid, isGroup)
+	return guides + p.buildScenePrompt(b, qid, isGroup)
 }
 
 // userInput 构造发给模型的用户消息：与线上一致带发送者前缀，保持提示词约定不变。
@@ -916,7 +918,9 @@ func (m *chatConsoleManager) finish(s *chatConsoleSession, seq int64, resp strin
 		}
 		return
 	}
-	final := strings.TrimSpace(resp)
+	// 面板发不出真实 @ 段：[at:id:…] 占位符先从展示文本里剥掉，不把内部格式
+	// 露给管理员；剥完为空时按「没有文字回复」兜底，避免空白气泡。
+	final := strings.TrimSpace(stripReplyAt(resp))
 	if final == "" {
 		// 纯工具回合（例如只发图片/文件）没有文字回复，给一条说明避免空白气泡
 		if len(msg.Attachments) > 0 || msg.ToolCallsTotal > 0 {

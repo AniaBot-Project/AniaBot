@@ -776,9 +776,11 @@ func (m *clockManager) executeTask(ctx context.Context, task *ClockTask, rec *ta
 	isGroup := task.TargetType == clockTargetGroup
 	targetQID := parseQID(task.TargetID)
 	// 注入对话场景（群聊/私聊），触发时 AI 同样清楚自己面对的场景；经
-	// WithScenePrompt 注入并排在 available_skills 之后，保住跨执行共享的前缀
+	// WithScenePrompt 注入并排在 available_skills 之后，保住跨执行共享的前缀。
+	// 固定指引（长期记忆/知识库/消息拆分/@ 指引）由定时任务会话按需注入：
+	// 没有编排/委派工具，不注入【任务编排与时间预算】。
 	prompt := p.getPromptForID(targetQID, isGroup)
-	scene := p.buildScenePrompt(m.bot, targetQID, isGroup)
+	scene := p.buildGuidePrompt(guideOptions{reply: true, at: isGroup}) + p.buildScenePrompt(m.bot, targetQID, isGroup)
 
 	// 每次触发独立的 SessionToolExecutor（动态 MCP 工具互不影响）；
 	// historyStore 传 nil → 全新一次性上下文，不持久化、执行后丢弃
@@ -1092,12 +1094,12 @@ func (m *clockManager) sendTextRaw(task *ClockTask, text string) bool {
 		}
 		for i, seg := range segments {
 			builder := msgchain.Builder().Group()
+			var lead []message.QID
 			if i == 0 && task.CreatedBy != "" {
-				builder.Mention(task.CreatedBy)
-				builder.Text(" " + seg)
-			} else {
-				builder.Text(seg)
+				lead = []message.QID{task.CreatedBy}
 			}
+			// 文本里的 [at:id:…] 占位符解析为真实 @ 段
+			appendGroupReply(builder, seg, lead)
 			_, ok := m.bot.SendGroupMsg(targetQID, builder.Build())
 			if !ok {
 				return false
@@ -1106,8 +1108,13 @@ func (m *clockManager) sendTextRaw(task *ClockTask, text string) bool {
 		return true
 	}
 	for _, seg := range segments {
+		// 私聊没有真实 @ 段：占位符从文本里剥掉，避免把内部格式发出去
+		text := stripReplyAt(seg)
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
 		builder := msgchain.Builder().Friend()
-		builder.Text(seg)
+		builder.Text(text)
 		_, ok := m.bot.SendFriendMsg(targetQID, builder.Build())
 		if !ok {
 			return false

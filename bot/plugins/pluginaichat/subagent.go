@@ -170,9 +170,11 @@ func (p *AIChatPlugin) runSubagentWithOptions(ctx context.Context, b bot.Bot, id
 	if prompt == "" {
 		prompt = defaultSubagentPrompt
 	}
-	// 场景描述经 WithScenePrompt 注入（组装时排在 available_skills 之后，见
-	// MessageBuilder.buildSystemPrompt），与主会话/定时任务的 system 组装顺序一致
-	scene := p.buildScenePrompt(b, id, isGroup)
+	// 场景段（固定指引 + 场景描述）经 WithScenePrompt 注入（组装时排在
+	// available_skills 之后，见 MessageBuilder.buildSystemPrompt），与主会话/
+	// 定时任务的 system 组装顺序一致。子代理不直接给用户发消息、也不做编排，
+	// 只保留长期记忆/知识库这类能力指引。
+	scene := p.buildGuidePrompt(guideOptions{}) + p.buildScenePrompt(b, id, isGroup)
 	// 子代理模型跟随主模型（见 subagentLLMConfig）；团队成员同样经此路径
 	// （team.go 复用本函数）
 	saBaseURL, saAPIKey, saModel, saFormat := p.subagentLLMConfig()

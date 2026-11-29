@@ -340,7 +340,7 @@ func (p *AIChatPlugin) contextRebuiltSystem(id message.QID, isGroup bool) (promp
 	}
 	v, _ := p.sessionBots.Load(sessionKey(id, isGroup))
 	facade, _ := v.(bot.Bot)
-	scene = p.buildScenePrompt(facade, id, isGroup) + orchestrationGuide
+	scene = p.buildGuidePrompt(p.mainGuideOptions(facade, isGroup)) + p.buildScenePrompt(facade, id, isGroup)
 	return prompt, skills, scene
 }
 

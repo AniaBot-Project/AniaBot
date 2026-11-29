@@ -3,6 +3,7 @@ package pluginaichat
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/jeanhua/AniaBot/bot/component/llmtool"
 	"github.com/jeanhua/AniaBot/common/bot"
@@ -30,14 +31,14 @@ func MakeGroupCallback(bot bot.Bot, groupId, userId, selfId message.QID, logger 
 			}
 			for i, seg := range segments {
 				builder := msgchain.Builder().Group()
+				var lead []message.QID
 				if i == 0 && userId != message.FromUint64(0) {
 					// 合成消息批次可能以 Sender.UserId=0 结尾（如子代理结果），
 					// 此时不 @ 任何无效用户
-					builder.Mention(userId)
-					builder.Text(" " + seg)
-				} else {
-					builder.Text(seg)
+					lead = []message.QID{userId}
 				}
+				// 文本里的 [at:id:…] 占位符解析为真实 @ 段
+				appendGroupReply(builder, seg, lead)
 				if _, success := bot.SendGroupMsg(groupId, builder.Build()); !success {
 					return "", fmt.Errorf("发送失败")
 				}
@@ -87,12 +88,17 @@ func MakeFriendCallback(bot bot.Bot, userId message.QID, logger *slog.Logger) ll
 	msgFuncs := llmtool.CallBackFuncs{
 		SendText: func(s string) (string, error) {
 			for i, seg := range replySegments(s) {
+				// 私聊没有真实 @ 段：占位符从文本里剥掉，避免把内部格式发出去
+				text := stripReplyAt(seg)
+				if strings.TrimSpace(text) == "" {
+					continue
+				}
 				builder := msgchain.Builder().Friend()
-				builder.Text(seg)
+				builder.Text(text)
 				if _, success := bot.SendFriendMsg(userId, builder.Build()); !success {
 					return "", fmt.Errorf("发送失败")
 				}
-				logger.Info("发送文本", "user", userId, "segment", i+1, "text", seg)
+				logger.Info("发送文本", "user", userId, "segment", i+1, "text", text)
 			}
 			return "发送成功", nil
 		},

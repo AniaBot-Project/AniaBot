@@ -112,7 +112,7 @@ func (b *MessageBuilder) BuildChatMessages(userInput string, history []Message) 
 ```
 
 - 每条用户消息前缀 `[时间]`，让模型感知当前时间（工具调用的 time 结果与之呼应）
-- system prompt 由「插件配置的提示词 + skill 可用列表 + 当前对话场景」组成，场景注入（`buildScenePrompt`）告诉 AI 自己在群聊还是私聊、消息 ID 前缀含义、记忆/知识库能力说明
+- system prompt 由「插件配置的提示词 + skill 可用列表 + 固定指引与场景描述」组成：固定指引（`buildGuidePrompt`：长期记忆 / 知识库 / 任务编排 / 消息拆分 / @ 指引）在前，每会话不同的场景描述（`buildScenePrompt`：群聊还是私聊、会话 ID、群名/人数、消息 ID 前缀含义）在后，兼顾「稳定内容在前、易变内容在后」与跨会话前缀缓存
 - 图片上下文用 `BuildImageContextMessage`：每张图片前附 `[图片 <hash>]` 文本标签，与消息文本中的图片标记一致，便于 AI 区分和引用具体图片
 
 ## ToolOrchestrator：多轮工具调用循环

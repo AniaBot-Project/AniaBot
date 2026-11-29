@@ -125,10 +125,85 @@ func batchRequester(batch []message.Message) message.QID {
 	return message.FromUint64(0)
 }
 
+// 固定指引段：内容与具体会话无关、基本不变，统一排在每会话不同的【当前对话
+// 场景】之前。好处有两个：一是提示词组织上「稳定内容在前、易变内容在后」；
+// 二是场景段整体经 WithScenePrompt 注入在 available_skills 之后，固定指引排在
+// 场景之前后，同平台同类型会话的 system prompt 公共前缀更长，上游前缀缓存
+// 命中的部分更多。
+const (
+	memoryGuide = "\n\n【长期记忆】你拥有跨会话的长期记忆能力：对话中得知的用户称呼/偏好/重要信息、群里的约定或值得记住的事件，应主动调用 memory_save 保存；当对话涉及过去的事情或你不确定的背景时，先调用 memory_search 回忆；发现记忆有误、过时或与现有记忆重复时主动维护——用 memory_update 更正或合并（合并后删除多余条目），不必等用户开口，只有用户明确要求忘记时才整条删除。记忆仅在当前会话内可见。"
+
+	knowledgeGuide = "\n\n【知识库】你拥有知识库检索能力：遇到需要查资料、或用户询问知识库中应有文档的问题时，先调用 kb_search 检索；若用户明确提供了值得长期保存的完整资料/教程，可调用 kb_add 记入当前会话的知识库。知识库含当前会话库与全局库，回答引用知识库内容时可说明出处。"
+
+	// replySplitGuide 回复拆分指引：||| 在全部非流式发送路径上生效（主回复 /
+	// send_message / 定时任务 / 主动互动 / 合并转发 / 面板试聊都会按它拆条）。
+	replySplitGuide = "\n\n【消息拆分】需要把回复拆成多条消息时，用单独一行 ||| 作为分隔符（代码块内不生效）。一次建议不超过 3 条：拆出的每段应能独立表意，不要把一个句子拆到两条里；群聊超过 3 段会自动合并成一条合并转发，所以确实需要更多段时也可以一次写完。"
+
+	// atGuide @ 指引：群聊且发送端支持真实 @ 段时才注入（走流式时全程只更新
+	// 一条纯文本消息，没有 @ 段能力，注入反而让模型写出无法解析的占位符）。
+	atGuide = "\n\n【@ 指引】需要 @ 某位群成员时，直接写占位符 [at:id:用户ID]：用户 ID 取该成员消息开头的 [nickname:昵称 id:用户ID] 里的 id（如 [at:id:qq:123456]），发送时会解析为真实的 @。同一段里可以写多个，不要编造 ID，不要 @ 自己，代码块内不解析。只在确实需要提醒某人时才 @，普通称呼直接写昵称即可。"
+)
+
+// guideOptions 按会话类型裁剪固定指引段。
+type guideOptions struct {
+	// orchestration 注入【任务编排与时间预算】：仅主会话（有 subagent/goal/
+	// workflow/team/send_message 工具）。
+	orchestration bool
+	// reply 注入【消息拆分】：会真实发送回复的会话（主会话 / 定时任务 /
+	// 主动互动 / 面板试聊）；子代理不直接发消息，不注入。
+	reply bool
+	// at 注入【@ 指引】：群聊且发送端能把占位符解析成真实 @ 段。
+	at bool
+}
+
+// buildGuidePrompt 拼接固定指引段（长期记忆 / 知识库 / 任务编排 / 消息拆分 /
+// @ 指引），排在【当前对话场景】之前。长期记忆与知识库段由对应管理器是否启用
+// 决定（与会话实际注册的工具一致）；是否注入其余段落由会话类型决定。
+func (p *AIChatPlugin) buildGuidePrompt(o guideOptions) string {
+	var sb strings.Builder
+	if p.memoryManager != nil {
+		sb.WriteString(memoryGuide)
+	}
+	if p.knowledgeManager != nil {
+		sb.WriteString(knowledgeGuide)
+	}
+	if o.orchestration {
+		sb.WriteString(orchestrationGuide)
+	}
+	if o.reply {
+		sb.WriteString(replySplitGuide)
+	}
+	if o.at {
+		sb.WriteString(atGuide)
+	}
+	return sb.String()
+}
+
+// mainGuideOptions 主会话的固定指引组成：编排与拆分恒开；@ 指引只在群聊且
+// 平台发送端支持时注入。
+func (p *AIChatPlugin) mainGuideOptions(b bot.Bot, isGroup bool) guideOptions {
+	return guideOptions{
+		orchestration: true,
+		reply:         true,
+		at:            isGroup && !p.groupStreamEnabled(b),
+	}
+}
+
+// groupStreamEnabled 主会话群聊回复是否会走流式通道：流式全程只更新一条纯文本
+// 消息，无法携带 @ 段。与 newStreamReplyFor 的判定保持一致。
+func (p *AIChatPlugin) groupStreamEnabled(b bot.Bot) bool {
+	if !p.cfg.Stream.Enable || b == nil {
+		return false
+	}
+	_, ok := b.(bot.StreamSender)
+	return ok
+}
+
 // buildScenePrompt 生成当前对话场景描述，经 WithScenePrompt 注入 system prompt
-// 末尾（排在 available_skills 之后，保证 skills 参与跨会话共享的前缀缓存），
-// 让 AI 明确自己处于群聊还是私聊，以及消息 [nickname:昵称 id:用户ID] 前缀中
-// id 的含义（用于 @人、填写定时任务 created_by 等场景）。
+// 末尾（排在 available_skills 与固定指引之后，保证 skills 与固定指引参与跨会话
+// 共享的前缀缓存），让 AI 明确自己处于群聊还是私聊，以及消息
+// [nickname:昵称 id:用户ID] 前缀中 id 的含义（用于 @人、填写定时任务 created_by
+// 等场景）。这里只放每会话会变的内容，固定指引见 buildGuidePrompt。
 func (p *AIChatPlugin) buildScenePrompt(b bot.Bot, id message.QID, isGroup bool) string {
 	var sb strings.Builder
 	sb.WriteString("\n\n【当前对话场景】\n")
@@ -148,18 +223,14 @@ func (p *AIChatPlugin) buildScenePrompt(b bot.Bot, id message.QID, isGroup bool)
 		sb.WriteString("你正在与一位用户私聊，对方 ID：" + id.String())
 	}
 	sb.WriteString("\n用户消息以 [nickname:昵称 id:用户ID] 开头，id 即该发言者在当前平台的用户 ID。")
-	if p.memoryManager != nil {
-		sb.WriteString("\n\n【长期记忆】你拥有跨会话的长期记忆能力：对话中得知的用户称呼/偏好/重要信息、群里的约定或值得记住的事件，应主动调用 memory_save 保存；当对话涉及过去的事情或你不确定的背景时，先调用 memory_search 回忆；发现记忆有误、过时或与现有记忆重复时主动维护——用 memory_update 更正或合并（合并后删除多余条目），不必等用户开口，只有用户明确要求忘记时才整条删除。记忆仅在当前会话内可见。")
-	}
-	if p.knowledgeManager != nil {
-		sb.WriteString("\n\n【知识库】你拥有知识库检索能力：遇到需要查资料、或用户询问知识库中应有文档的问题时，先调用 kb_search 检索；若用户明确提供了值得长期保存的完整资料/教程，可调用 kb_add 记入当前会话的知识库。知识库含当前会话库与全局库，回答引用知识库内容时可说明出处。")
-	}
 	return sb.String()
 }
 
-// orchestrationGuide 主会话的委派/时间预算指引：追加在场景描述之后（动态段，
-// 不影响 system 前缀缓存；子代理/定时任务的一次性会话不注入——它们没有
-// goal/task_handoff 工具，生命周期由各自超时管理）。
+// 会话场景段落 = 固定指引 + 场景描述，见 buildGuidePrompt / buildScenePrompt。
+
+// orchestrationGuide 主会话的委派/时间预算指引：固定指引之一，排在场景描述
+// 之前（子代理/定时任务的一次性会话不注入——它们没有 goal/task_handoff 工具，
+// 生命周期由各自超时管理）。
 const orchestrationGuide = `
 
 【任务编排与时间预算】
@@ -355,7 +426,7 @@ func (p *AIChatPlugin) getChat(b bot.Bot, id message.QID, isGroup bool, prompt s
 		if e.prompt != prompt {
 			e.prompt = prompt
 			e.chat.SetSystemPrompt(prompt)
-			e.chat.SetScenePrompt(p.buildScenePrompt(b, id, isGroup))
+			e.chat.SetScenePrompt(p.buildGuidePrompt(p.mainGuideOptions(b, isGroup)) + p.buildScenePrompt(b, id, isGroup))
 		}
 		return e.chat, nil
 	}
@@ -408,10 +479,10 @@ func (p *AIChatPlugin) getChat(b bot.Bot, id message.QID, isGroup bool, prompt s
 				sessionExecutor.RegisterSession(tool)
 			}
 		}
-		// 场景描述（群聊/私聊、群信息、消息 id 前缀含义）经 WithScenePrompt 注入，
-		// 组装时排在 available_skills 之后，保住「覆盖词 + skills」的跨会话共享前缀；
-		// 主会话额外追加任务编排指引（子代理/定时任务不注入）
-		scene := p.buildScenePrompt(b, id, isGroup) + orchestrationGuide
+		// 场景段（固定指引 + 场景描述）经 WithScenePrompt 注入，组装时排在
+		// available_skills 之后，保住「覆盖词 + skills + 固定指引」的跨会话共享
+		// 前缀；固定指引在前、每会话不同的场景描述在后（见 buildGuidePrompt）。
+		scene := p.buildGuidePrompt(p.mainGuideOptions(b, isGroup)) + p.buildScenePrompt(b, id, isGroup)
 		// 每个会话独立的历史持久化存储；g:/f: 前缀避免群聊与好友 id 相同导致历史串扰。
 		// 历史行级存储于 ania_chat_session/ania_chat_message（增量追加只插入新行）；
 		// historyDB 未就绪（探测/建表失败）时为 nil，历史仅在内存窗口内有效

@@ -68,14 +68,13 @@ func replySegments(text string) []string {
 
 // streamDisplayText 把回复原文转换成流式展示用的文本。流式始终只维持一条
 // 消息、无法真的拆成多条，因此把 ||| 显示为换行，避免把标记原样露给用户；
-// 文本中没有分隔符时原样返回，不改变原有展示行为。
+// 同时剥掉 [at:id:…] 占位符（流式消息是纯文本，没有 @ 段能力）。文本中没有
+// 分隔符与占位符时原样返回，不改变原有展示行为。
 func streamDisplayText(text string) string {
-	if !strings.Contains(text, replySeparator) {
-		return text
+	if strings.Contains(text, replySeparator) {
+		if segs := splitBySeparator(text); len(segs) > 0 {
+			return stripReplyAt(strings.Join(segs, "\n\n"))
+		}
 	}
-	segs := splitBySeparator(text)
-	if len(segs) == 0 {
-		return text
-	}
-	return strings.Join(segs, "\n\n")
+	return stripReplyAt(text)
 }
