@@ -214,7 +214,7 @@ func TestSubagentProgressWrittenToTaskRow(t *testing.T) {
 		t.Fatalf("执行中工具步骤 = %+v, want 1 条 web_search", progress)
 	}
 
-	// 面板查询路径（taskpanel.go 的 AgentTasks）同样能看到执行中的进度
+	// 面板查询路径：列表只给轻量字段（状态），完整工具步骤由 AgentTaskDetail 按需读取
 	views := p.AgentTasks(10)
 	var view *plugininfo.AgentTaskView
 	for i := range views {
@@ -229,12 +229,16 @@ func TestSubagentProgressWrittenToTaskRow(t *testing.T) {
 	if view.Status != taskStatusRunning {
 		t.Fatalf("面板视图状态 = %s, want running", view.Status)
 	}
+	detail, ok := p.AgentTaskDetail(task.ID)
+	if !ok {
+		t.Fatalf("面板详情缺少执行中任务 %s", task.ID)
+	}
 	var viewMeta subagentRunMeta
-	if err := json.Unmarshal([]byte(view.Meta), &viewMeta); err != nil {
-		t.Fatalf("面板视图 Meta 解析失败: %v (%q)", err, view.Meta)
+	if err := json.Unmarshal([]byte(detail.Meta), &viewMeta); err != nil {
+		t.Fatalf("面板详情 Meta 解析失败: %v (%q)", err, detail.Meta)
 	}
 	if len(viewMeta.ToolCalls) != 1 || viewMeta.ToolCalls[0].Name != "web_search" {
-		t.Fatalf("面板视图工具步骤 = %+v, want 1 条 web_search", viewMeta.ToolCalls)
+		t.Fatalf("面板详情工具步骤 = %+v, want 1 条 web_search", viewMeta.ToolCalls)
 	}
 
 	// 收尾：终态写全量步骤与结果
@@ -462,10 +466,23 @@ func TestAgentTasksViewIncludesRunFields(t *testing.T) {
 	if gotParent == nil || gotMember == nil {
 		t.Fatalf("面板视图缺少运行记录: parent=%v member=%v", gotParent, gotMember)
 	}
-	if gotParent.Prompt != "团队总体任务" || gotParent.ParentID != "" {
-		t.Fatalf("父记录视图 = %+v, want prompt=团队总体任务 parent=空", gotParent)
+	// 列表只返回轻量字段：关系与状态在列表里，任务指令由详情接口按 ID 读取
+	if gotParent.Kind != taskKindTeamRun || gotParent.ParentID != "" {
+		t.Fatalf("父记录视图 = %+v, want kind=%s parent=空", gotParent, taskKindTeamRun)
 	}
-	if gotMember.Kind != taskKindTeamMember || gotMember.ParentID != parent.ID || gotMember.Prompt != spec.task {
-		t.Fatalf("成员视图 = %+v, want kind=%s parent=%s prompt=%q", gotMember, taskKindTeamMember, parent.ID, spec.task)
+	if gotMember.Kind != taskKindTeamMember || gotMember.ParentID != parent.ID {
+		t.Fatalf("成员视图 = %+v, want kind=%s parent=%s", gotMember, taskKindTeamMember, parent.ID)
+	}
+	if gotParent.Prompt != "" || gotMember.Prompt != "" {
+		t.Fatalf("列表不应返回任务指令: parent.prompt=%q member.prompt=%q", gotParent.Prompt, gotMember.Prompt)
+	}
+	parentDetail, ok := p.AgentTaskDetail(parent.ID)
+	if !ok || parentDetail.Prompt != "团队总体任务" || parentDetail.ParentID != "" {
+		t.Fatalf("父记录详情 = %+v, ok=%v, want prompt=团队总体任务 parent=空", parentDetail, ok)
+	}
+	memberDetail, ok := p.AgentTaskDetail(member.ID)
+	if !ok || memberDetail.Kind != taskKindTeamMember || memberDetail.ParentID != parent.ID || memberDetail.Prompt != spec.task {
+		t.Fatalf("成员详情 = %+v, ok=%v, want kind=%s parent=%s prompt=%q",
+			memberDetail, ok, taskKindTeamMember, parent.ID, spec.task)
 	}
 }

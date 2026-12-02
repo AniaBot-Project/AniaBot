@@ -7,7 +7,11 @@ package plugininfo
 // 插件实现方法时无需 import bot/adminpanel（与 team/querylog 等面板数据源一致）。
 
 // AgentTaskView 后台任务注册表的一行（对应 SQL 表 ania_agent_task，面板展示用）。
-// 时间戳统一 unix 秒，0 表示未开始 / 未结束。Prompt / Result / Meta 可能较长，
+// 时间戳统一 unix 秒，0 表示未开始 / 未结束。
+//
+// 同一个类型承载两种视图：列表只填轻量字段（Prompt / Result / Error / Meta 留空，
+// HasError 标记是否存在错误），点击行时再按任务 ID 取完整详情。大文本字段带
+// omitempty，列表响应不会为每条记录重复输出空串；Prompt/Result/Meta 可能很长，
 // 由面板前端负责折叠与结构化展示。
 type AgentTaskView struct {
 	ID         string `json:"id"`
@@ -16,11 +20,12 @@ type AgentTaskView struct {
 	Kind       string `json:"kind"`
 	Status     string `json:"status"`
 	Title      string `json:"title"`
-	Prompt     string `json:"prompt"`
-	Result     string `json:"result"`
-	Error      string `json:"error"`
+	Prompt     string `json:"prompt,omitempty"`
+	Result     string `json:"result,omitempty"`
+	Error      string `json:"error,omitempty"`
+	HasError   bool   `json:"has_error,omitempty"`
 	StopReason string `json:"stop_reason"`
-	Meta       string `json:"meta"`
+	Meta       string `json:"meta,omitempty"`
 	Tokens     int64  `json:"tokens"`
 	CreatedAt  int64  `json:"created_at"`
 	StartedAt  int64  `json:"started_at"`

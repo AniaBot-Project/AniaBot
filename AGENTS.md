@@ -390,9 +390,9 @@ Rules that most often break plugins:
   sources, and core also probes the `MsgLog*` extensions (`MsgLogSessionSource`,
   `MsgLogMediaSource`, `MsgLogDeleteSource`, `MsgLogSessionDeleteSource`) while collecting,
   turning them into plain function pointers on the panel options. Core also probes
-  `adminpanel.TaskSource` / `adminpanel.GoalSource` (implemented by `pluginaichat` via
-  `taskpanel.go`) into `AgentTasks` / `AgentGoals` panel options for the 后台任务 tab of the
-  AI 运行记录 page. The panel server itself then probes
+  `adminpanel.TaskSource` / `adminpanel.TaskDetailSource` / `adminpanel.GoalSource` (implemented
+  by `pluginaichat` via `taskpanel.go`) into `AgentTasks` / `AgentTaskDetail` / `AgentGoals` panel
+  options for the 后台任务 tab of the AI 运行记录 page. The panel server itself then probes
   `SkillToggleSource`/`SkillDetailSource` (on the skill provider) and
   `MemoryBatchDeleteSource`/`KnowledgeBatchDeleteSource` (on the memory/KB providers) for the
   multi-select and detail pages. Core also probes `adminpanel.ContextSource` (implemented by
@@ -629,25 +629,29 @@ up in a snapshot. Tests: `contextpanel_test.go`, `adminpanel/contexts_test.go`.
   its `blocked_by` tasks are `completed`; `team_task_complete` returns the dependents it just
   unblocked. Caps: 20 unfinished board tasks per session, list returns 50 rows. Plan mode blocks
   create/claim/complete but allows list.
-- **Panel task view** (`taskpanel.go`): implements `adminpanel.TaskSource` / `TaskAdminSource` /
-  `GoalSource` for the panel 后台任务 tab (AI 运行记录 page): `AgentTasks(limit)` reads the most recent
-  `ania_agent_task` rows (`GET /api/agent-tasks?limit=…`, default 100, 1–500) including
-  `parent_id` and `prompt`, so team runs / members and subagents can be inspected with their task
-  instructions, member summaries and tool-call steps; `AgentTasksExport`/`AgentTasksClear` back
+- **Panel task view** (`taskpanel.go`): implements `adminpanel.TaskSource` / `TaskDetailSource` /
+  `TaskAdminSource` / `GoalSource` for the panel 后台任务 tab (AI 运行记录 page). `AgentTasks(limit)`
+  reads the most recent `ania_agent_task` rows as **light rows** (`GET /api/agent-tasks?limit=…`,
+  default 100, 1–500): id/session/parent/kind/status/title/stop reason/tokens/timestamps plus a
+  `has_error` flag — never `prompt`, `result`, `error` or `meta`. `AgentTaskDetail(id)` returns the
+  full row on demand (`GET /api/agent-tasks/{id}`, 404 when missing/expired) when a row is clicked;
+  task instructions, results and `meta.tool_calls` steps can be multi-MB, so sending them for the
+  whole list made the endpoint huge. `AgentTasksExport`/`AgentTasksClear` back
   `GET /api/agent-tasks/export` and `DELETE /api/agent-tasks` (status/kind/keyword filters,
   clear only deletes **finished** rows); `AgentGoals()` lists `active` rows from `ania_agent_goal`
   (`GET /api/agent-goals`). Missing SQL backend or query failure returns an empty slice.
   `AgentTasks` excludes legacy `turn` rows (their canonical record is the Query log), so the page
   only lists real background work; clicking a row opens a detail modal (matching the Query-log
-  page), the detail resolves `parent_id` and child rows into a clickable follow-up/task chain, and
-  Query-log rows with `task_id` link back to `/#/agent-tasks?task=…`. Task `prompt`,
-  `result`, `error` and the `meta.tool_calls` steps are stored **untruncated** (same policy as the
-  Query log; the panel folds long text), and the page can export the full log as JSON or clear
-  finished rows. Subagent / team-member tool steps are also written **while running**:
-  `taskStore.UpdateProgress` (meta + `updated_at` only, `WHERE finished_at = 0` so a late progress
-  write can never overwrite a terminal state) is fed by `subagentTrace.flushProgress`, throttled by
-  `subagentProgressInterval` (3s; the first tool call flushes immediately), so the 10s panel poll
-  shows steps as they happen.
+  page) whose content is fetched per task, the detail resolves `parent_id` and child rows into a
+  clickable follow-up/task chain, and Query-log rows with `task_id` link back to
+  `/#/agent-tasks?task=…` (the deep link fetches the task by ID, so rows older than the recent 100
+  still open). Task `prompt`, `result`, `error` and the `meta.tool_calls` steps are stored
+  **untruncated** (same policy as the Query log; the panel folds long text), and the page can export
+  the full log as JSON or clear finished rows. Subagent / team-member tool steps are also written
+  **while running**: `taskStore.UpdateProgress` (meta + `updated_at` only, `WHERE finished_at = 0` so
+  a late progress write can never overwrite a terminal state) is fed by `subagentTrace.flushProgress`,
+  throttled by `subagentProgressInterval` (3s; the first tool call flushes immediately), so the 10s
+  panel poll shows steps as they happen (the open detail modal refetches until `finished_at` is set).
 - **Session runner & task registry** (`runner.go`, `taskstore.go`, `tasktrack.go`, `taskscmd.go`):
   `OnGroupMsg`/`OnFriendMsg` only gate/command/enqueue and return at once; `submitTurn` enqueues
   and starts a `b.Go` runner per session. The runner tries the session lock (one turn at a time

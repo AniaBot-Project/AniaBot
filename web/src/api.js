@@ -240,7 +240,10 @@ export const api = {
   getOpLogs: (params = {}) => request(`/api/oplogs${qs(params)}`),
   getClocks: () => request('/api/clocks'),
   // 后台任务注册表（子代理 / 交接 / 工作流 / 团队运行等）：limit 为最近条数（默认 100，最大 500）
+  // 列表只含轻量字段（标题/状态/会话/token/时间），任务指令 / 结果 / 工具步骤点击行时再取
   getAgentTasks: (limit = 100) => request(`/api/agent-tasks?limit=${limit}`),
+  // 单个后台任务的完整详情（任务指令 / 结果 / 错误 / Meta 工具步骤）：任务不存在时抛错
+  getAgentTaskDetail: (id) => request(`/api/agent-tasks/${encodeURIComponent(id)}`),
   // 按当前筛选条件导出后台任务日志（JSON 文件下载，含完整任务指令 / 结果 / 工具步骤）
   exportAgentTasks: (params = {}) => download(`/api/agent-tasks/export${qs(params)}`, 'agent-tasks.json'),
   // 清除当前筛选条件下**已结束**的后台任务日志（运行中/排队中的任务保留），返回 { ok, removed }

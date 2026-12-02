@@ -546,9 +546,11 @@ func (ania *AniaBot) startAdminPanel() {
 	var queryLogFn func(f querylog.Filter) []querylog.Entry
 	var queryLogStatsFn func(f querylog.Filter) []querylog.StatRow
 	var queryLogClearFn func(f querylog.Filter) int
-	// 面板「后台任务」页数据源：插件实现 adminpanel.TaskSource / GoalSource 时收集
-	// （当前由 AI 对话插件提供，读取任务注册表与 active 会话目标）。
+	// 面板「后台任务」页数据源：插件实现 adminpanel.TaskSource / TaskDetailSource /
+	// GoalSource 时收集（当前由 AI 对话插件提供，读取任务注册表、单任务详情与
+	// active 会话目标）。
 	var agentTasksFn func(limit int) []adminpanel.AgentTaskView
+	var agentTaskDetailFn func(id string) (adminpanel.AgentTaskView, bool)
 	var agentTasksExportFn func(f plugininfo.AgentTaskFilter) []adminpanel.AgentTaskView
 	var agentTasksClearFn func(f plugininfo.AgentTaskFilter) int
 	var agentGoalsFn func() []adminpanel.AgentGoalView
@@ -605,6 +607,9 @@ func (ania *AniaBot) startAdminPanel() {
 		}
 		if src, ok := p.(adminpanel.TaskSource); ok {
 			agentTasksFn = src.AgentTasks
+		}
+		if src, ok := p.(adminpanel.TaskDetailSource); ok {
+			agentTaskDetailFn = src.AgentTaskDetail
 		}
 		if src, ok := p.(adminpanel.TaskAdminSource); ok {
 			agentTasksExportFn = src.AgentTasksExport
@@ -698,6 +703,7 @@ func (ania *AniaBot) startAdminPanel() {
 		QueryLogsStats:      queryLogStatsFn,
 		QueryLogsClear:      queryLogClearFn,
 		AgentTasks:          agentTasksFn,
+		AgentTaskDetail:     agentTaskDetailFn,
 		AgentTasksExport:    agentTasksExportFn,
 		AgentTasksClear:     agentTasksClearFn,
 		AgentGoals:          agentGoalsFn,

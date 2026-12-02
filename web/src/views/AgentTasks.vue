@@ -47,13 +47,13 @@
       </div>
     </Card>
 
-    <!-- 从「Query 日志」跳转而来：定位任务详情；不在最近记录中时说明原因 -->
+    <!-- 从「Query 日志」跳转而来：按任务 ID 直接取详情；取不到时说明原因 -->
     <Card v-if="linkedTaskID && filters.keyword === linkedTaskID" style="padding: 0">
       <div class="px-5 py-3 flex items-center gap-2 flex-wrap text-xs text-slate-600">
         <template v-if="deepLinkMissing">
           <span>
-            未在最近 {{ tasks.length }} 条后台任务中找到
-            <span class="font-mono text-slate-700">{{ linkedTaskID }}</span>（可能已过保留期或不在最近记录中）。
+            未找到任务
+            <span class="font-mono text-slate-700">{{ linkedTaskID }}</span>（可能已过保留期或已被清除）。
             普通回合不写入任务表，完整过程可在「对话记录」查看。
           </span>
           <RouterLink
@@ -66,7 +66,7 @@
         <template v-else>
           <span>
             正在定位任务 <span class="font-mono text-slate-700">{{ linkedTaskID }}</span>
-            <template v-if="detail">（详情已打开）</template>
+            <template v-if="detail && detail.id === linkedTaskID">（详情已打开）</template>
           </span>
         </template>
         <Button class="ml-auto" type="text" size="small" @click="clearDeepLink">清除定位</Button>
@@ -128,10 +128,10 @@
                 <td>
                   <span
                     class="block truncate text-[11px]"
-                    :class="record.error ? 'text-[#ff3b30]' : 'text-zinc-400'"
+                    :class="hasError(record) ? 'text-[#ff3b30]' : 'text-zinc-400'"
                     :title="record.error || record.stop_reason || ''"
                   >
-                    {{ record.error ? '错误' : stopText(record.stop_reason) }}
+                    {{ hasError(record) ? '错误' : stopText(record.stop_reason) }}
                   </span>
                 </td>
               </tr>
@@ -165,11 +165,11 @@
               <span v-if="record.tokens">{{ fmtInt(record.tokens) }} tok</span>
               <span>{{ fmtDuration(record) }}</span>
               <span
-                v-if="record.error || record.stop_reason"
+                v-if="hasError(record) || record.stop_reason"
                 class="task-card-note"
-                :class="record.error ? 'text-[#ff3b30]' : ''"
+                :class="hasError(record) ? 'text-[#ff3b30]' : ''"
                 :title="record.error || record.stop_reason || ''"
-              >{{ record.error ? '错误' : stopText(record.stop_reason) }}</span>
+              >{{ hasError(record) ? '错误' : stopText(record.stop_reason) }}</span>
             </div>
           </div>
         </div>
@@ -188,33 +188,38 @@
         </div>
       </template>
 
-      <div v-if="detail" class="w-full space-y-3 font-normal">
+      <!-- 列表只有轻量字段：详情按任务 ID 现取（任务指令 / 结果 / 工具步骤可能很大） -->
+      <div v-if="detail && detailLoading" class="w-full font-normal">
+        <LoadingState text="正在加载任务详情…" :rows="4" compact />
+      </div>
+
+      <div v-if="detail && !detailLoading" class="w-full space-y-3 font-normal">
         <dl class="grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-xs">
           <dt class="task-dt">任务 ID</dt>
           <dd class="font-mono text-zinc-700 break-all">{{ detail.id }}</dd>
           <dt class="task-dt">标题</dt>
-          <dd class="text-zinc-700 whitespace-pre-wrap break-all">{{ detail.title || '—' }}</dd>
+          <dd class="text-zinc-700 whitespace-pre-wrap break-all">{{ detailFullTitle || '—' }}</dd>
           <dt class="task-dt">会话</dt>
           <dd class="font-mono text-zinc-700 break-all">{{ detail.session_key || '—' }}</dd>
           <template v-if="detail.parent_id">
             <dt class="task-dt">父任务</dt>
             <dd>
+              <!-- 详情按 ID 现取，父任务不在最近列表里也能点开 -->
               <button
-                v-if="detailParent"
                 type="button"
                 class="font-mono text-[#0071e3] break-all text-left hover:underline"
+                title="打开父任务详情"
                 @click="openTaskByID(detail.parent_id)"
               >{{ detail.parent_id }}</button>
-              <span v-else class="font-mono text-zinc-700 break-all">{{ detail.parent_id }}（不在当前列表）</span>
             </dd>
           </template>
           <dt class="task-dt">创建 / 开始 / 结束</dt>
           <dd class="text-zinc-700">{{ fmtTimeFull(detail.created_at) }} → {{ fmtTimeFull(detail.started_at) }} → {{ fmtTimeFull(detail.finished_at) }}</dd>
           <dt class="task-dt">状态 / 停止原因</dt>
           <dd class="text-zinc-700">{{ statusText(detail.status) }} / {{ stopText(detail.stop_reason) }}</dd>
-          <template v-if="detail.prompt">
+          <template v-if="detailPrompt">
             <dt class="task-dt">任务指令</dt>
-            <dd><pre class="task-pre task-pre-open">{{ detail.prompt }}</pre></dd>
+            <dd><pre class="task-pre task-pre-open">{{ detailPrompt }}</pre></dd>
           </template>
         </dl>
 
@@ -430,8 +435,13 @@ const clearing = ref(false)
 const linkedTaskID = ref('')
 // 深链只在首次加载/路由变化后自动打开一次，避免自动刷新把用户关掉的弹窗又弹开
 let deepLinkOpened = false
-// 详情弹窗：detail 为当前任务（null 表示关闭）
+// 深链任务取不到详情（已过保留期 / 已清除）时提示原因
+const deepLinkMissing = ref(false)
+// 详情弹窗：detail 为当前任务（null 表示关闭）；detailLoading 表示正在拉取完整详情
 const detail = ref(null)
+const detailLoading = ref(false)
+// 详情请求序号：快速切换任务时丢弃过期响应
+let detailReq = 0
 const detailOpen = computed({
   get: () => !!detail.value,
   set: (open) => { if (!open) detail.value = null },
@@ -439,27 +449,70 @@ const detailOpen = computed({
 const openFields = ref(new Set())
 const filters = reactive({ status: '', kind: '', keyword: '' })
 
-// 追问链：父任务与子任务（追问 / 团队成员）都从当前列表里解析，点击可跳转
-const detailParent = computed(() => {
-  const pid = detail.value?.parent_id
-  if (!pid) return null
-  return tasks.value.find((t) => t.id === pid) || null
-})
+// 追问链：子任务（追问 / 团队成员）从当前列表的轻量行解析，点击可跳转
 const detailChildren = computed(() => {
   const id = detail.value?.id
   if (!id) return []
   return tasks.value.filter((t) => t.parent_id === id)
 })
 
-// 打开任务详情弹窗（与 Query 日志一致，避免就地展开占满表格高度）
-function openDetail(record) {
+// 详情弹窗的标题展示完整文案：任务表的 title 是 200 字摘要（truncateTaskTitle
+// 截断后补「…」），完整原文落在 prompt 里。只在标题确为 prompt 的截断前缀时展开，
+// 避免团队任务（标题是用户填的短标题、prompt 是任务描述）被顶掉。
+const detailFullTitle = computed(() => {
+  const t = (detail.value?.title || '').trim()
+  const p = (detail.value?.prompt || '').trim()
+  if (!t || !p) return t
+  const head = t.endsWith('…') ? t.slice(0, -1) : ''
+  return head && p.startsWith(head) ? p : t
+})
+
+// 标题已经展开成完整任务文本时不再重复渲染「任务指令」
+const detailPrompt = computed(() => {
+  const p = (detail.value?.prompt || '').trim()
+  return p && p !== detailFullTitle.value ? p : ''
+})
+
+// 打开任务详情：列表行只有轻量字段，点击时按 ID 拉取完整详情（任务指令 / 结果 /
+// 工具调用步骤）。先用列表行占位让弹窗立即打开并显示加载态，拿到详情后原地替换。
+async function openDetail(record) {
+  if (!record?.id) return
+  const id = record.id
+  const req = ++detailReq
   detail.value = record
+  detailLoading.value = true
+  try {
+    const full = await api.getAgentTaskDetail(id)
+    // 期间用户关掉了弹窗或点了别的任务：丢弃这次响应，不要重新打开
+    if (req !== detailReq || !detail.value) return
+    if (full?.id) detail.value = full
+  } catch (e) {
+    if (req !== detailReq || !detail.value) return
+    detail.value = null
+    Notification.error({ message: e.message || '任务详情加载失败' })
+  } finally {
+    if (req === detailReq) detailLoading.value = false
+  }
 }
 
-// 按 ID 打开详情（追问链跳转；目标不在当前列表时保持原弹窗）
-function openTaskByID(id) {
-  const hit = tasks.value.find((t) => t.id === id)
-  if (hit) openDetail(hit)
+// 轮询刷新已打开的详情：执行中的任务会持续写入工具步骤与状态，弹窗内容跟着更新；
+// 已结束的任务（finished_at 非 0）不会再有新写入，不再重复请求。
+async function refreshDetail() {
+  const cur = detail.value
+  if (!cur?.id || detailLoading.value || cur.finished_at) return
+  const req = ++detailReq
+  try {
+    const full = await api.getAgentTaskDetail(cur.id)
+    if (req === detailReq && detail.value?.id === cur.id && full?.id) detail.value = full
+  } catch {
+    // 自动刷新失败保持原内容，下次轮询再试
+  }
+}
+
+// 按 ID 打开详情（追问链跳转）：优先用列表里的轻量行占位，不在列表里也直接按 ID 取
+async function openTaskByID(id) {
+  if (!id) return
+  await openDetail(tasks.value.find((t) => t.id === id) || { id })
 }
 
 // 显式选择具体类型时按类型筛选
@@ -469,17 +522,31 @@ const filtered = computed(() => {
     if (filters.status && t.status !== filters.status) return false
     if (filters.kind && t.kind !== filters.kind) return false
     if (!kw) return true
-    return [t.title, t.id, t.session_key, t.prompt].some((s) => (s || '').toLowerCase().includes(kw))
+    // 列表不返回任务指令（prompt），关键词只匹配列表可见的标题 / ID / 会话
+    return [t.title, t.id, t.session_key].some((s) => (s || '').toLowerCase().includes(kw))
   })
 })
 
-// 深链定位的任务不在当前列表（已过保留期 / 更旧）时给出说明
-const deepLinkMissing = computed(() =>
-  !!linkedTaskID.value &&
-  filters.keyword === linkedTaskID.value &&
-  !loading.value &&
-  !tasks.value.some((t) => t.id === linkedTaskID.value),
-)
+// 深链任务按 ID 直接取详情：取不到（已过保留期 / 被清除）时提示原因
+async function openLinkedTask() {
+  const id = linkedTaskID.value
+  if (!id || deepLinkOpened) return
+  deepLinkOpened = true
+  deepLinkMissing.value = false
+  const req = ++detailReq
+  try {
+    const full = await api.getAgentTaskDetail(id)
+    if (req !== detailReq) return
+    if (full?.id) {
+      detail.value = full
+      detailLoading.value = false
+    } else {
+      deepLinkMissing.value = true
+    }
+  } catch {
+    if (req === detailReq) deepLinkMissing.value = true
+  }
+}
 
 // 统计卡只看当前后台任务，不受状态/关键词筛选影响
 const stats = computed(() => {
@@ -492,32 +559,18 @@ const stats = computed(() => {
   ]
 })
 
-// 深链定位时多取一些（任务页最多 500 条），提高旧记录命中率
-function taskLimit() {
-  return linkedTaskID.value ? 500 : 100
-}
-
 async function load() {
   loading.value = true
   try {
-    const [taskList, goalList] = await Promise.all([api.getAgentTasks(taskLimit()), api.getAgentGoals()])
+    const [taskList, goalList] = await Promise.all([api.getAgentTasks(100), api.getAgentGoals()])
     // 面板数据源已排除历史 turn；前端再防御一次，避免旧接口/自定义数据源把回合混进来
     tasks.value = (Array.isArray(taskList) ? taskList : []).filter((t) => t.kind !== 'turn')
     goals.value = Array.isArray(goalList) ? goalList : []
     loadError.value = ''
-    // 弹窗内容随轮询更新（执行中进度、状态变化）
-    if (detail.value) {
-      const cur = tasks.value.find((t) => t.id === detail.value.id)
-      if (cur) detail.value = cur
-    }
-    // 深链命中时自动打开详情（只一次）
-    if (linkedTaskID.value && !deepLinkOpened) {
-      const hit = tasks.value.find((t) => t.id === linkedTaskID.value)
-      if (hit) {
-        deepLinkOpened = true
-        openDetail(hit)
-      }
-    }
+    // 已打开的详情随轮询刷新（执行中的工具步骤与状态会变化）
+    if (detail.value) refreshDetail()
+    // 深链任务按 ID 直接取详情（不在最近 100 条里也能打开），只执行一次
+    if (linkedTaskID.value && !deepLinkOpened) openLinkedTask()
   } catch (e) {
     loadError.value = e.message || '请求失败'
   } finally {
@@ -531,6 +584,7 @@ function applyDeepLink() {
   const prev = linkedTaskID.value
   linkedTaskID.value = id
   deepLinkOpened = false
+  deepLinkMissing.value = false
   if (!id) {
     // 浏览器后退等场景把定位参数去掉了：清掉只用于定位的关键词
     if (filters.keyword === prev) filters.keyword = ''
@@ -546,6 +600,7 @@ function applyDeepLink() {
 function clearDeepLink() {
   linkedTaskID.value = ''
   deepLinkOpened = false
+  deepLinkMissing.value = false
   filters.keyword = ''
   if (route.query.task) {
     const query = { ...route.query }
@@ -672,14 +727,15 @@ function fmtInt(n) {
   return Math.round(Number(n) || 0).toLocaleString('en-US')
 }
 
+// 列表不返回错误正文（可能很长），只用 has_error 标记；详情里有正文时按正文判断。
+function hasError(t) {
+  return !!(t?.error || t?.has_error)
+}
+
 // Meta 结构化解析：团队运行（members）/ 子代理与团队成员（tool_calls）在详情里
-// 单独渲染，解析失败或未知结构时回退为原始 JSON。按任务 ID 缓存，避免同一行
-// 在模板里多次读取时反复 JSON.parse。
-const metaById = computed(() => {
-  const m = new Map()
-  for (const t of tasks.value) m.set(t.id, parseMeta(t.meta))
-  return m
-})
+// 单独渲染，解析失败或未知结构时回退为原始 JSON。Meta 只随详情接口返回，按当前
+// 详情缓存一次，避免模板里多次读取时反复 JSON.parse。
+const detailMeta = computed(() => parseMeta(detail.value?.meta))
 
 function parseMeta(raw) {
   if (!raw) return {}
@@ -692,7 +748,8 @@ function parseMeta(raw) {
 }
 
 function metaOf(t) {
-  return metaById.value.get(t.id) || {}
+  if (!t) return {}
+  return t === detail.value ? detailMeta.value : parseMeta(t.meta)
 }
 
 // 是否有结构化详情（成员摘要 / 工具步骤 / 执行概况）：有则不再重复展示原始 Meta。

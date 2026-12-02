@@ -134,12 +134,112 @@ func TestTasksAPILimit(t *testing.T) {
 	}
 }
 
+// TestTasksAPIListLeansOnHeavyFields 列表行只有轻量字段：Prompt / Result / Error /
+// Meta 为空时 JSON 不输出这些键（大文本改由详情接口按 ID 读取），错误只用
+// has_error 标记。
+func TestTasksAPIListLeansOnHeavyFields(t *testing.T) {
+	src := &fakeTaskPanelSource{tasks: []AgentTaskView{{
+		ID: "t-lean", SessionKey: "g:qq:1", Kind: "subagent", Status: "failed",
+		Title: "调研", StopReason: "error", HasError: true, Tokens: 7,
+		CreatedAt: 100, StartedAt: 101, UpdatedAt: 102, FinishedAt: 103,
+	}}}
+	s := &Server{opt: Options{AgentTasks: src.AgentTasks}}
+
+	rec := httptest.NewRecorder()
+	s.handleAgentTasks(rec, httptest.NewRequest("GET", "/api/agent-tasks", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var tasks []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &tasks); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, rec.Body.String())
+	}
+	if len(tasks) != 1 {
+		t.Fatalf("tasks len = %d, want 1", len(tasks))
+	}
+	for _, key := range []string{"prompt", "result", "error", "meta"} {
+		if _, ok := tasks[0][key]; ok {
+			t.Fatalf("轻量列表不应输出 %q: %+v", key, tasks[0])
+		}
+	}
+	if tasks[0]["has_error"] != true {
+		t.Fatalf("列表缺少 has_error 标记: %+v", tasks[0])
+	}
+}
+
+// TestTasksAPIDetail 单任务详情接口：命中返回完整视图；不存在 / 无数据源 404；
+// 空任务 ID 400。
+func TestTasksAPIDetail(t *testing.T) {
+	var gotID string
+	kinds := map[string]AgentTaskView{
+		"t-abc": {
+			ID: "t-abc", SessionKey: "g:qq:1", Kind: "subagent", Status: "completed",
+			Title: "调研", Prompt: "调研 Go 并发模型", Result: "已输出摘要",
+			Meta: `{"tool_calls":[{"name":"web_search"}]}`, Tokens: 42, UpdatedAt: 200,
+		},
+	}
+	s := &Server{opt: Options{
+		AgentTaskDetail: func(id string) (AgentTaskView, bool) {
+			gotID = id
+			v, ok := kinds[id]
+			return v, ok
+		},
+	}}
+
+	// 命中：完整字段（含 prompt / result / meta）都返回
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/agent-tasks/t-abc", nil)
+	req.SetPathValue("id", "t-abc")
+	s.handleAgentTaskDetail(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("详情 status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if gotID != "t-abc" {
+		t.Fatalf("详情数据源收到 ID = %q, want t-abc", gotID)
+	}
+	var task map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &task); err != nil {
+		t.Fatalf("详情 invalid JSON: %v\n%s", err, rec.Body.String())
+	}
+	if task["prompt"] != "调研 Go 并发模型" || task["result"] != "已输出摘要" || task["meta"] == "" {
+		t.Fatalf("详情字段不符: %+v", task)
+	}
+
+	// 不存在：404
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/api/agent-tasks/t-missing", nil)
+	req.SetPathValue("id", "t-missing")
+	s.handleAgentTaskDetail(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("缺失任务 status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// 空 ID：400
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/api/agent-tasks/", nil)
+	req.SetPathValue("id", "  ")
+	s.handleAgentTaskDetail(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("空 ID status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// 无数据源：404
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/api/agent-tasks/t-abc", nil)
+	req.SetPathValue("id", "t-abc")
+	(&Server{opt: Options{}}).handleAgentTaskDetail(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("无数据源详情 status = %d, want 404 (body=%s)", rec.Code, rec.Body.String())
+	}
+}
+
 // TestTasksAPIRoutes 注册后后台任务相关接口受登录保护（未登录 401）。
 func TestTasksAPIRoutes(t *testing.T) {
 	s := &Server{opt: Options{}, mux: http.NewServeMux()}
 	s.routes()
 	cases := []struct{ method, path string }{
 		{"GET", "/api/agent-tasks"},
+		{"GET", "/api/agent-tasks/t-abc"},
 		{"GET", "/api/agent-tasks/export"},
 		{"DELETE", "/api/agent-tasks"},
 		{"GET", "/api/agent-goals"},
@@ -150,6 +250,14 @@ func TestTasksAPIRoutes(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s %s 未登录 status = %d, want 401", c.method, c.path, rec.Code)
 		}
+	}
+
+	// 路由特异性：/api/agent-tasks/export 必须命中导出接口，而不是 {id} 详情
+	if _, pattern := s.mux.Handler(httptest.NewRequest("GET", "/api/agent-tasks/export", nil)); pattern != "GET /api/agent-tasks/export" {
+		t.Fatalf("/api/agent-tasks/export 匹配到 %q, want GET /api/agent-tasks/export", pattern)
+	}
+	if _, pattern := s.mux.Handler(httptest.NewRequest("GET", "/api/agent-tasks/t-abc", nil)); pattern != "GET /api/agent-tasks/{id}" {
+		t.Fatalf("/api/agent-tasks/t-abc 匹配到 %q, want GET /api/agent-tasks/{id}", pattern)
 	}
 }
 

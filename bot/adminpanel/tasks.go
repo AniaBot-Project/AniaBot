@@ -23,8 +23,19 @@ import (
 
 // TaskSource 可选接口：插件实现后，面板「后台任务」页可查看 AI 后台任务注册表
 // （当前由 AI 对话插件实现）。limit 为期望返回的最多条数（新在前）。
+// 列表只返回轻量字段：任务指令、结果、错误与 Meta（工具调用步骤）可能很大，
+// 由 TaskDetailSource 在用户点击行时按任务 ID 单独读取。
 type TaskSource interface {
 	AgentTasks(limit int) []AgentTaskView
+}
+
+// TaskDetailSource 可选接口：在 TaskSource 之外按任务 ID 返回完整详情
+// （任务指令 / 结果 / 错误 / Meta 原始 JSON）。面板列表只取轻量字段，点击行时
+// 再调用本接口，避免一次拉取上百条大文本（实测可达数 MB）。
+type TaskDetailSource interface {
+	// AgentTaskDetail 返回指定任务的完整视图；任务不存在（含已过保留期、
+	// 历史 turn 行）时 ok=false，面板据此提示。
+	AgentTaskDetail(id string) (AgentTaskView, bool)
 }
 
 // TaskAdminSource 可选接口：在 TaskSource 之外提供后台任务日志的导出与清除
@@ -62,7 +73,8 @@ const (
 // handleAgentTasks 返回最近的后台任务（新在前）。
 // 支持的查询参数：limit（默认 100，取值 1~500，超过上限按上限截断）。
 // 无数据源（插件未实现 TaskSource）时返回空数组，前端按空列表展示。
-// 响应直接是任务数组 JSON（不分页，面板只展示最近 N 条）。
+// 响应直接是任务数组 JSON（不分页，面板只展示最近 N 条）。列表只含轻量字段，
+// 任务指令 / 结果 / 错误 / Meta 由 GET /api/agent-tasks/{id} 按需读取。
 func (s *Server) handleAgentTasks(w http.ResponseWriter, r *http.Request) {
 	limit := agentTasksDefaultLimit
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -87,6 +99,27 @@ func (s *Server) handleAgentTasks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+// handleAgentTaskDetail 返回单个后台任务的完整详情（任务指令 / 结果 / 错误 / Meta）。
+// 路径参数为任务 ID；未启用数据源或任务不存在（含已过保留期、历史 turn 行）时
+// 返回 404，面板据此提示「任务不在最近记录中」。
+func (s *Server) handleAgentTaskDetail(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "任务 ID 不能为空")
+		return
+	}
+	if s.opt.AgentTaskDetail == nil {
+		writeError(w, http.StatusNotFound, "后台任务功能未启用")
+		return
+	}
+	item, ok := s.opt.AgentTaskDetail(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "任务不存在或已过保留期")
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
 }
 
 // parseAgentTaskFilter 解析后台任务导出/清除的筛选条件。字段与面板列表的本地
