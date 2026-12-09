@@ -863,7 +863,9 @@
 :root .animal-switch--checked .animal-switch__handle {
   border-color: #6fba2c;
 }
-:root .animal-skeleton {
+/* 骨架屏：paragraph 变体的根节点是行容器（库内为 background:none），
+   这里不能给它铺底色，否则整组会变成一个实心色块（深色日志页尤其明显） */
+:root .animal-skeleton:not(.animal-skeleton--vt-paragraph) {
   background: var(--surface-4);
 }
 :root .animal-skeleton--line {
