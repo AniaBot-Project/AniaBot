@@ -191,14 +191,14 @@
         <div class="py-12 text-sm text-slate-400 text-center">暂无符合条件的执行记录（定时任务触发后在此展示）</div>
       </Card>
 
-      <Card v-for="log in logs" :key="log.id" hoverable @click="detail = log">
-        <!-- 摘要行（点击弹出详情窗口） -->
+      <Card v-for="log in logs" :key="log.id" hoverable @click="openDetail(log)">
+        <!-- 摘要行（点击弹出详情窗口，完整记录按日志 ID 现取） -->
         <div class="flex items-center gap-2 flex-wrap">
           <Tag variant="solid" size="small" :color="statusColor(log.status)">{{ statusText(log.status) }}</Tag>
           <Tag variant="solid" size="small">
             {{ log.target_type === 'group' ? '群聊' : '私聊' }} · {{ log.target_id }}
           </Tag>
-          <Tag v-if="log.tool_calls?.length" variant="soft" size="small">{{ log.tool_calls.length }} 次工具调用</Tag>
+          <Tag v-if="log.tool_calls_total || log.tool_calls?.length" variant="soft" size="small">{{ log.tool_calls_total || log.tool_calls.length }} 次工具调用</Tag>
           <Tag v-if="log.output_skipped" variant="solid" size="small" color="app-yellow">已跳过输出</Tag>
           <span class="ml-auto text-xs text-slate-400 font-mono whitespace-nowrap">{{ fmtTime(log.trigger_time) }}</span>
         </div>
@@ -241,7 +241,12 @@
         <Button type="default" @click="detail = null">关闭</Button>
       </template>
 
-      <div class="w-full space-y-4">
+      <!-- 列表只含摘要：详情按日志 ID 现取（触发内容 / 工具调用 / 回复可能很大） -->
+      <div v-if="detailLoading" class="w-full">
+        <LoadingState text="正在加载执行详情…" :rows="4" compact />
+      </div>
+
+      <div v-else-if="detail" class="w-full space-y-4">
         <!-- 概要指标 -->
         <dl class="grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-xs">
           <dt class="text-[10px] tracking-[0.15em] uppercase text-zinc-400 self-center">任务 ID</dt>
@@ -618,8 +623,12 @@ const clearing = ref(false)
 // 首次加载 / 切换筛选后的请求未返回时为 true：此时列表为空不代表没有数据
 const loading = ref(true)
 const loadError = ref('')
-// detail 为当前弹窗展示的日志（null 表示弹窗关闭）
+// detail 为当前弹窗展示的日志（null 表示弹窗关闭）；列表只有摘要，
+// 弹窗内容由 openDetail 按日志 ID 现取完整记录（触发内容 / 工具调用 / 回复可能很大）。
 const detail = ref(null)
+const detailLoading = ref(false)
+// 详情请求序号：快速切换日志时丢弃过期响应
+let detailReq = 0
 const hasMore = ref(false) // 是否还有更早的日志可加载
 const loadingMore = ref(false)
 const loadedOlder = ref(false) // 是否已加载过更早分页（是则刷新不再重置 hasMore）
@@ -682,6 +691,42 @@ async function clearLogs() {
     Notification.error({ message: e.message || '清除失败' })
   } finally {
     clearing.value = false
+  }
+}
+
+// 打开执行详情：列表行只有摘要，点击时按日志 ID 拉取完整记录（触发内容 /
+// 工具调用明细 / 回复可能很大）。先用列表行占位让弹窗立即打开并显示加载态。
+async function openDetail(log) {
+  if (!log?.id) return
+  const id = log.id
+  const req = ++detailReq
+  detail.value = log
+  detailLoading.value = true
+  try {
+    const full = await api.getTaskLogDetail(id)
+    // 期间用户关掉了弹窗或点了别的日志：丢弃这次响应，不要重新打开
+    if (req !== detailReq || !detail.value) return
+    if (full?.id) detail.value = full
+  } catch (e) {
+    if (req !== detailReq || !detail.value) return
+    detail.value = null
+    Notification.error({ message: e.message || '执行详情加载失败' })
+  } finally {
+    if (req === detailReq) detailLoading.value = false
+  }
+}
+
+// 轮询刷新已打开的详情：执行中的日志会持续写入工具调用与状态，弹窗内容跟着
+// 更新；已结束的日志不会再有新写入，不再重复请求。
+async function refreshDetail() {
+  const cur = detail.value
+  if (!cur?.id || detailLoading.value || cur.status !== 'running') return
+  const req = ++detailReq
+  try {
+    const full = await api.getTaskLogDetail(cur.id)
+    if (req === detailReq && detail.value?.id === cur.id && full?.id) detail.value = full
+  } catch {
+    // 自动刷新失败保持原内容，下次轮询再试
   }
 }
 
@@ -797,9 +842,12 @@ async function load() {
   }
   mergeHead(page.items || [])
   if (!loadedOlder.value) hasMore.value = page.has_more
+  // 已打开的详情随轮询刷新（执行中条目的工具调用与耗时在变化）
+  if (detail.value) refreshDetail()
 }
 
-// 把最新一页合并进列表头部（items 新在前）
+// 把最新一页合并进列表头部（items 新在前）。列表行只是摘要，不覆盖已打开的
+// 详情弹窗内容（详情由 refreshDetail 单独刷新）。
 function mergeHead(items) {
   if (!logs.value.length) {
     logs.value = items
@@ -813,11 +861,6 @@ function mergeHead(items) {
     else fresh.push(it)
   }
   logs.value = fresh.length ? [...fresh, ...merged] : merged
-  // 详情弹窗内容随状态更新同步刷新
-  if (detail.value) {
-    const cur = logs.value.find((l) => l.id === detail.value.id)
-    if (cur) detail.value = cur
-  }
 }
 
 // 加载更早的一页（滚动分页）

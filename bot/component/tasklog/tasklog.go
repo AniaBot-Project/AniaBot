@@ -67,6 +67,59 @@ type StatRow struct {
 	CachedTokens     int
 }
 
+// Summary 一条执行日志的列表摘要（不含触发内容、工具调用明细与最终回复等
+// 大字段）。面板列表只拉取摘要，用户点击某一行时再用 Logger.Get 按 ID 读取
+// 完整记录，避免一次传输数十条大文本导致页面加载缓慢。
+type Summary struct {
+	ID               string    `json:"id"`
+	TaskID           string    `json:"task_id"`
+	TaskTitle        string    `json:"task_title"`
+	TargetType       string    `json:"target_type"`
+	TargetID         string    `json:"target_id"`
+	TriggerTime      time.Time `json:"trigger_time"`
+	Status           Status    `json:"status"`
+	DurationMs       int64     `json:"duration_ms"`
+	Iterations       int       `json:"iterations,omitempty"`
+	ToolCallsTotal   int       `json:"tool_calls_total,omitempty"`
+	Error            string    `json:"error,omitempty"` // 列表展示用，已按摘要长度截断（完整内容见详情）
+	OutputSkipped    bool      `json:"output_skipped,omitempty"`
+	PromptTokens     int       `json:"prompt_tokens,omitempty"`
+	CompletionTokens int       `json:"completion_tokens,omitempty"`
+	TotalTokens      int       `json:"total_tokens,omitempty"`
+	CachedTokens     int       `json:"cached_tokens,omitempty"`
+}
+
+// summaryErrorRunes 列表摘要中错误信息（含堆栈）的最大展示字符数，
+// 完整错误在详情接口返回。
+const summaryErrorRunes = 200
+
+// summarize 把完整日志投影为列表摘要。
+func summarize(e Entry) Summary {
+	total := e.ToolCallsTotal
+	if total == 0 {
+		// 升级前的历史记录没有 tool_calls_total，用明细条数兜底
+		total = len(e.ToolCalls)
+	}
+	return Summary{
+		ID:               e.ID,
+		TaskID:           e.TaskID,
+		TaskTitle:        e.TaskTitle,
+		TargetType:       e.TargetType,
+		TargetID:         e.TargetID,
+		TriggerTime:      e.TriggerTime,
+		Status:           e.Status,
+		DurationMs:       e.DurationMs,
+		Iterations:       e.Iterations,
+		ToolCallsTotal:   total,
+		Error:            Truncate(e.Error, summaryErrorRunes),
+		OutputSkipped:    e.OutputSkipped,
+		PromptTokens:     e.PromptTokens,
+		CompletionTokens: e.CompletionTokens,
+		TotalTokens:      e.TotalTokens,
+		CachedTokens:     e.CachedTokens,
+	}
+}
+
 // Entry 一条执行日志
 type Entry struct {
 	ID               string           `json:"id"` // 日志 ID（自增序号的 base36）
@@ -305,6 +358,37 @@ func (l *Logger) Query(f Filter) []Entry {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.backend.query(f, parseBeforeSeq(f.Before), f.Limit)
+}
+
+// QuerySummaries 按条件返回日志摘要（新在前），分页语义与 Query 一致。
+// 摘要不含触发内容、工具调用明细与最终回复，供面板列表使用；详情用 Get 读取。
+func (l *Logger) QuerySummaries(f Filter) []Summary {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entries := l.backend.query(f, parseBeforeSeq(f.Before), f.Limit)
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]Summary, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, summarize(e))
+	}
+	return out
+}
+
+// Get 按日志 ID 返回一条完整记录；不存在时 ok=false。
+func (l *Logger) Get(id string) (Entry, bool) {
+	if id == "" {
+		return Entry{}, false
+	}
+	// ID 即序号的 base36，直接定位记录，无需全量扫描
+	n, err := strconv.ParseUint(id, 36, 64)
+	if err != nil || n == 0 {
+		return Entry{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.backend.load(n)
 }
 
 // Clear 清除满足条件的日志（零值条件清除全部），返回删除条数。

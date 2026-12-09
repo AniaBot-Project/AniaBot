@@ -907,6 +907,13 @@ const routes = [
     },
   },
   {
+    // 单条日志详情：列表只下发摘要，点击行时按 ID 现取完整记录
+    m: 'GET', re: /^\/api\/querylogs\/([^/]+)$/, h: (c) => {
+      const id = decodeURIComponent(c.params[0])
+      return state.queryLogs.find((x) => x.id === id) || { status: 404, body: { error: '日志不存在或已被清除' } }
+    },
+  },
+  {
     m: 'DELETE', re: /^\/api\/querylogs$/, h: (c) => {
       const drop = new Set(filterQueryLogs(c).map((x) => x.id))
       const before = state.queryLogs.length
@@ -922,6 +929,13 @@ const routes = [
     m: 'GET', re: /^\/api\/tasklogs\/export$/, h: (c) => {
       const items = filterTaskLogs(c)
       return { exported_at: new Date().toISOString(), total: items.length, items }
+    },
+  },
+  {
+    // 单条执行日志详情：列表只下发摘要，点击行时按 ID 现取完整记录
+    m: 'GET', re: /^\/api\/tasklogs\/([^/]+)$/, h: (c) => {
+      const id = decodeURIComponent(c.params[0])
+      return state.taskLogs.find((x) => x.id === id) || { status: 404, body: { error: '日志不存在或已被清除' } }
     },
   },
   {

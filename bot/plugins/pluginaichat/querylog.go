@@ -33,6 +33,24 @@ func (p *AIChatPlugin) QueryLogRecent(f querylog.Filter) []querylog.Entry {
 	return p.queryLogger.Query(f)
 }
 
+// QueryLogSummaries 按条件查询 Query 日志摘要（轻量列表投影，不含工具明细与
+// 最终回复），实现 adminpanel.QueryLogSummarySource，供面板列表懒加载。
+func (p *AIChatPlugin) QueryLogSummaries(f querylog.Filter) []querylog.Summary {
+	if p.queryLogger == nil {
+		return nil
+	}
+	return p.queryLogger.QuerySummaries(f)
+}
+
+// QueryLogDetail 按日志 ID 返回完整记录，实现 adminpanel.QueryLogDetailSource，
+// 供面板点击列表行时按需加载详情。
+func (p *AIChatPlugin) QueryLogDetail(id string) (querylog.Entry, bool) {
+	if p.queryLogger == nil {
+		return querylog.Entry{}, false
+	}
+	return p.queryLogger.Get(id)
+}
+
 // QueryLogStats 返回 Query 日志的轻量统计行（全量留存记录），
 // 实现 adminpanel.QueryLogSource，供 Token 统计聚合。
 func (p *AIChatPlugin) QueryLogStats(f querylog.Filter) []querylog.StatRow {

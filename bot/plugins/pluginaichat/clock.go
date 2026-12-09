@@ -158,6 +158,24 @@ func (p *AIChatPlugin) TaskLogQuery(f tasklog.Filter) []tasklog.Entry {
 	return p.clockManager.log.Query(f)
 }
 
+// TaskLogSummaries 按条件查询执行日志摘要（轻量列表投影，不含触发内容 /
+// 工具明细 / 回复），实现 adminpanel.TaskLogSummarySource，供面板列表懒加载。
+func (p *AIChatPlugin) TaskLogSummaries(f tasklog.Filter) []tasklog.Summary {
+	if p.clockManager == nil {
+		return nil
+	}
+	return p.clockManager.log.QuerySummaries(f)
+}
+
+// TaskLogDetail 按日志 ID 返回完整执行记录，实现 adminpanel.TaskLogDetailSource，
+// 供面板点击列表行时按需加载详情。
+func (p *AIChatPlugin) TaskLogDetail(id string) (tasklog.Entry, bool) {
+	if p.clockManager == nil {
+		return tasklog.Entry{}, false
+	}
+	return p.clockManager.log.Get(id)
+}
+
 // TaskLogStats 返回执行日志的轻量统计行（全量留存记录），
 // 实现 adminpanel.TaskLogSource，供 Token 统计聚合。
 func (p *AIChatPlugin) TaskLogStats(f tasklog.Filter) []tasklog.StatRow {

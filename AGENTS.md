@@ -892,7 +892,11 @@ when the turn finishes (normal completion, cancellation, hard deadline, watchdog
 rows always leave both empty. Both are redundant SQL columns added by an idempotent old-DB
 migration (SQLite `PRAGMA table_info` / MySQL `information_schema` probe, then `ALTER TABLE`);
 the panel Query-log list/detail and export show them, and `task_id` doubles as a filter
-(`GET /api/querylogs?task_id=…`) for the cross-page links.
+(`GET /api/querylogs?task_id=…`) for the cross-page links. The panel list endpoints for both
+`querylog` (`GET /api/querylogs`) and `tasklog` (`GET /api/tasklogs`) return **light summaries**
+only (no tool-call details, replies, trigger content or full error text); the full row is fetched
+on demand via `GET /api/querylogs/{id}` / `GET /api/tasklogs/{id}` when the user clicks a list
+entry (export endpoints still stream everything).
 `tasklog` records clock runs including `OutputSkipped`/`SkipReason`.
 
 ### Web admin panel, marketplace & auto-update

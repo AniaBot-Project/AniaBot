@@ -223,13 +223,19 @@ export const api = {
   // 删除整个会话的消息日志（面板右键会话「删除会话记录」），返回 { ok, session, removed }
   deleteMsgLogSession: (session) => request(`/api/msglogs${qs({ session })}`, { method: 'DELETE' }),
   // 定时任务执行日志分页查询：{ target_type, target_id, task_id, status, start, end, keyword, limit, before }（均可选）
+  // 列表只含轻量摘要（标题/状态/token/时间等），触发内容 / 工具调用 / 回复点击行时再取
   getTaskLogs: (params = {}) => request(`/api/tasklogs${qs(params)}`),
+  // 单条定时任务执行日志的完整详情（触发内容 / 工具调用 / 回复）：日志不存在时抛错
+  getTaskLogDetail: (id) => request(`/api/tasklogs/${encodeURIComponent(id)}`),
   // 按当前筛选条件导出定时任务执行日志（JSON 文件下载）
   exportTaskLogs: (params = {}) => download(`/api/tasklogs/export${qs(params)}`, 'tasklogs.json'),
   // 清除当前筛选条件下的执行日志（无筛选时清空全部），返回 { ok, removed }
   clearTaskLogs: (params = {}) => request(`/api/tasklogs${qs(params)}`, { method: 'DELETE' }),
   // Query 日志分页查询：{ kind, chat_type, target_id, sender, keyword, task_id, start, end, limit, before }（均可选）
+  // 列表只含轻量摘要（状态/耗时/token 等），工具调用明细与最终回复点击行时再取
   getQueryLogs: (params = {}) => request(`/api/querylogs${qs(params)}`),
+  // 单条 Query 日志的完整详情（工具调用明细 / 最终回复 / 错误）：日志不存在时抛错
+  getQueryLogDetail: (id) => request(`/api/querylogs/${encodeURIComponent(id)}`),
   // 按当前筛选条件导出 Query 日志（JSON 文件下载）
   exportQueryLogs: (params = {}) => download(`/api/querylogs/export${qs(params)}`, 'querylogs.json'),
   // 清除当前筛选条件下的 Query 日志（无筛选时清空全部），返回 { ok, removed }

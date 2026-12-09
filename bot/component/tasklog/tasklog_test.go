@@ -133,6 +133,57 @@ func TestUpdate(t *testing.T) {
 	t.Fatalf("entry %s not found after update", e.ID)
 }
 
+// TestQuerySummariesAndGet 列表摘要不携带触发内容 / 工具明细 / 回复等大字段，
+// 错误信息按摘要长度截断；详情按 ID 返回完整记录。
+func TestQuerySummariesAndGet(t *testing.T) {
+	l, _ := newSQLLogger(t)
+	e := l.Record(Entry{
+		TaskID: "t1", TaskTitle: "巡检", TargetType: "group", TargetID: "10001",
+		Status: StatusRunning,
+	})
+	l.Update(e.ID, func(en *Entry) {
+		en.Status = StatusSuccess
+		en.DurationMs = 4321
+		en.Iterations = 2
+		en.TriggerContent = "触发内容全文"
+		en.ToolCalls = []ToolCallRecord{{Name: "bash", Result: strings.Repeat("结果", 2000)}}
+		en.ToolCallsTotal = 4
+		en.Error = strings.Repeat("错", summaryErrorRunes+50)
+		en.Reply = "最终回复全文"
+		en.OutputSkipped = true
+		en.TotalTokens = 88
+	})
+
+	sums := l.QuerySummaries(Filter{Limit: 10})
+	if len(sums) != 1 {
+		t.Fatalf("摘要条数异常: %+v", sums)
+	}
+	s := sums[0]
+	if s.ID != e.ID || s.Status != StatusSuccess || s.DurationMs != 4321 || s.Iterations != 2 {
+		t.Fatalf("摘要字段异常: %+v", s)
+	}
+	if s.ToolCallsTotal != 4 || !s.OutputSkipped || s.TotalTokens != 88 {
+		t.Fatalf("摘要缺少工具调用总数 / 跳过标记 / token: %+v", s)
+	}
+	if n := len([]rune(s.Error)); n > summaryErrorRunes+1 {
+		t.Fatalf("摘要中的错误信息应截断, got %d 字符", n)
+	}
+
+	full, ok := l.Get(e.ID)
+	if !ok {
+		t.Fatal("按 ID 应能读取完整记录")
+	}
+	if full.TriggerContent != "触发内容全文" || full.Reply != "最终回复全文" || len(full.ToolCalls) != 1 {
+		t.Fatalf("详情字段异常: %+v", full)
+	}
+	if n := len([]rune(full.Error)); n != summaryErrorRunes+50 {
+		t.Fatalf("详情应保留完整错误信息, got %d 字符", n)
+	}
+	if _, ok := l.Get("不存在的id"); ok {
+		t.Fatal("未知 ID 不应返回记录")
+	}
+}
+
 func TestQueryBeforeCursor(t *testing.T) {
 	l, _ := newSQLLogger(t)
 	for _, title := range []string{"a", "b", "c", "d", "e"} {

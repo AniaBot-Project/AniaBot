@@ -117,6 +117,63 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
+// TestQuerySummariesAndGet 列表摘要不携带工具明细 / 回复等大字段；详情按 ID
+// 返回完整记录，未知 ID 返回 false。
+func TestQuerySummariesAndGet(t *testing.T) {
+	l, _ := newSQLLogger(t)
+	longQuery := strings.Repeat("问", summaryQueryRunes+120)
+	e := l.Record(Entry{ChatType: "group", TargetID: "10001", Query: longQuery})
+	l.Update(e.ID, func(en *Entry) {
+		en.Status = StatusSuccess
+		en.DurationMs = 4321
+		en.Iterations = 3
+		en.ToolCalls = []ToolCallRecord{
+			{Name: "bash", Arguments: "ls", Result: strings.Repeat("结果", 2000)},
+		}
+		en.ToolCallsTotal = 3 // 明细被截断时总数更大
+		en.Reply = "最终回复全文"
+		en.StopReason = "completed"
+		en.TaskID = "t-abc"
+		en.TotalTokens = 100
+	})
+
+	sums := l.QuerySummaries(Filter{Limit: 10})
+	if len(sums) != 1 {
+		t.Fatalf("摘要条数异常: %+v", sums)
+	}
+	s := sums[0]
+	if s.ID != e.ID || s.Status != StatusSuccess || s.DurationMs != 4321 || s.Iterations != 3 {
+		t.Fatalf("摘要字段异常: %+v", s)
+	}
+	if s.ToolCallsTotal != 3 {
+		t.Fatalf("摘要应保留工具调用总数, got %d", s.ToolCallsTotal)
+	}
+	if s.StopReason != "completed" || s.TaskID != "t-abc" || s.TotalTokens != 100 {
+		t.Fatalf("摘要缺少停止原因 / 任务 ID / token: %+v", s)
+	}
+	if n := len([]rune(s.Query)); n > summaryQueryRunes+1 {
+		t.Fatalf("摘要中的用户输入应截断, got %d 字符", n)
+	}
+
+	full, ok := l.Get(e.ID)
+	if !ok {
+		t.Fatal("按 ID 应能读取完整记录")
+	}
+	if full.Query != longQuery || full.Reply != "最终回复全文" || len(full.ToolCalls) != 1 {
+		t.Fatalf("详情字段异常: %+v", full)
+	}
+	if n := len([]rune(full.ToolCalls[0].Result)); n != 4000 {
+		t.Fatalf("详情应保留完整工具结果, got %d 字符", n)
+	}
+
+	if _, ok := l.Get("不存在的id"); ok {
+		t.Fatal("未知 ID 不应返回记录")
+	}
+	if _, ok := l.Get(""); ok {
+		t.Fatal("空 ID 不应返回记录")
+	}
+}
+
 func TestSeqPersistAcrossReload(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {

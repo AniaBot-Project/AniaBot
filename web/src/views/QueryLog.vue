@@ -125,7 +125,7 @@
         :key="log.id"
         hoverable
         style="padding: 0"
-        @click="detail = log"
+        @click="openDetail(log)"
       >
         <!-- 摘要行（点击弹出详情窗口） -->
         <div class="px-5 py-3.5">
@@ -143,7 +143,7 @@
             <Tag variant="solid" size="small">
               {{ chatTypeText(log.chat_type) }} · {{ log.target_id }}
             </Tag>
-            <Tag v-if="log.tool_calls?.length" variant="solid" size="small">
+            <Tag v-if="log.tool_calls_total || log.tool_calls?.length" variant="solid" size="small">
               {{ log.tool_calls_total || log.tool_calls.length }} 次工具调用
             </Tag>
             <span class="ml-auto text-xs text-slate-400 font-mono whitespace-nowrap">{{ fmtTime(log.time) }}</span>
@@ -203,8 +203,13 @@
         </div>
       </template>
 
+      <!-- 列表只含摘要：详情按日志 ID 现取（工具调用结果 / 回复可能很大） -->
+      <div v-if="detailLoading" class="w-full font-normal">
+        <LoadingState text="正在加载日志详情…" :rows="4" compact />
+      </div>
+
       <!-- 弹窗内容（可滚动） -->
-      <div class="w-full space-y-4 font-normal">
+      <div v-else-if="detail" class="w-full space-y-4 font-normal">
         <!-- 概要指标 -->
         <div class="flex items-center gap-x-3 gap-y-1 text-[11px] text-slate-400 font-mono flex-wrap">
           <span>{{ detail.status === 'running' ? '已用时' : '用时' }} {{ fmtDuration(elapsedMs(detail)) }}</span>
@@ -359,8 +364,12 @@ const loadError = ref('')
 // 工具结果超过该字符数时折叠展示，点击可展开（后端记录完整内容）
 const FOLD_CHARS = 1000
 const expandedResults = reactive(new Set())
-// detail 为当前弹窗展示的日志（null 表示弹窗关闭）
+// detail 为当前弹窗展示的日志（null 表示弹窗关闭）；列表只有摘要，
+// 弹窗内容由 openDetail 按日志 ID 现取完整详情（工具调用明细 / 回复可能很大）。
 const detail = ref(null)
+const detailLoading = ref(false)
+// 详情请求序号：快速切换日志时丢弃过期响应
+let detailReq = 0
 // 弹窗开关：Modal 需要布尔 open，这里与 detail 互转（关闭时清空 detail）
 const detailOpen = computed({
   get: () => !!detail.value,
@@ -495,6 +504,42 @@ function toggleResult(log, index) {
   else expandedResults.add(key)
 }
 
+// 打开日志详情：列表行只有摘要，点击时按 ID 拉取完整记录（工具调用明细 /
+// 最终回复可能很大）。先用列表行占位让弹窗立即打开并显示加载态。
+async function openDetail(log) {
+  if (!log?.id) return
+  const id = log.id
+  const req = ++detailReq
+  detail.value = log
+  detailLoading.value = true
+  try {
+    const full = await api.getQueryLogDetail(id)
+    // 期间用户关掉了弹窗或点了别的日志：丢弃这次响应，不要重新打开
+    if (req !== detailReq || !detail.value) return
+    if (full?.id) detail.value = full
+  } catch (e) {
+    if (req !== detailReq || !detail.value) return
+    detail.value = null
+    Notification.error({ message: e.message || '日志详情加载失败' })
+  } finally {
+    if (req === detailReq) detailLoading.value = false
+  }
+}
+
+// 轮询刷新已打开的详情：执行中的日志会持续写入工具调用与状态，弹窗内容跟着
+// 更新；已结束的日志不会再有新写入，不再重复请求。
+async function refreshDetail() {
+  const cur = detail.value
+  if (!cur?.id || detailLoading.value || cur.status !== 'running') return
+  const req = ++detailReq
+  try {
+    const full = await api.getQueryLogDetail(cur.id)
+    if (req === detailReq && detail.value?.id === cur.id && full?.id) detail.value = full
+  } catch {
+    // 自动刷新失败保持原内容，下次轮询再试
+  }
+}
+
 // Esc 关闭详情弹窗
 function onKeydown(e) {
   if (e.key === 'Escape') detail.value = null
@@ -598,9 +643,12 @@ async function load() {
   }
   mergeHead(page.items || [])
   if (!loadedOlder.value) hasMore.value = page.has_more
+  // 已打开的详情随轮询刷新（执行中条目的工具调用与耗时在变化）
+  if (detail.value) refreshDetail()
 }
 
-// 把最新一页合并进列表头部（items 新在前）
+// 把最新一页合并进列表头部（items 新在前）。列表行只是摘要，不覆盖已打开的
+// 详情弹窗内容（详情由 refreshDetail 单独刷新）。
 function mergeHead(items) {
   if (!logs.value.length) {
     logs.value = items
@@ -614,11 +662,6 @@ function mergeHead(items) {
     else fresh.push(it)
   }
   logs.value = fresh.length ? [...fresh, ...merged] : merged
-  // 详情弹窗内容随状态更新同步刷新
-  if (detail.value) {
-    const cur = logs.value.find((l) => l.id === detail.value.id)
-    if (cur) detail.value = cur
-  }
 }
 
 // 加载更早的一页（滚动分页）
