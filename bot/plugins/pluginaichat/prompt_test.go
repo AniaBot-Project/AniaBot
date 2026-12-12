@@ -4,6 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jeanhua/AniaBot/bot/adapter/luckylilia"
+	"github.com/jeanhua/AniaBot/bot/adapter/napcat"
+	"github.com/jeanhua/AniaBot/common/adapter"
+	"github.com/jeanhua/AniaBot/common/bot"
 	"github.com/jeanhua/AniaBot/common/model/message"
 )
 
@@ -64,6 +68,42 @@ func TestGuidePromptTrimsBySession(t *testing.T) {
 	}
 	if opts := p.mainGuideOptions(nil, true); !opts.at {
 		t.Fatal("群聊主会话（平台不支持流式）应注入 @ 指引")
+	}
+}
+
+// TestMainGuideOptionsStreamCapability 使用真实 QQ 包装器验证：公共外观底座即使
+// 暴露流式接口，OneBot 群聊仍须保留 @ 指引；真正支持流式的平台才移除该指引。
+func TestMainGuideOptionsStreamCapability(t *testing.T) {
+	streamBase := &streamBot{recordBot: &recordBot{}, sender: &fakeStreamSender{ok: true}}
+	for _, tt := range []struct {
+		name    string
+		b       bot.Bot
+		enabled bool
+		group   bool
+		wantAt  bool
+	}{
+		{name: "NapCat 流式开关开启", b: adapter.WrapBot(streamBase, napcat.NewNapcatWebSocketAdapter()), enabled: true, group: true, wantAt: true},
+		{name: "Luckylilia 流式开关开启", b: adapter.WrapBot(streamBase, luckylilia.NewLuckyliliaWebSocketAdapter()), enabled: true, group: true, wantAt: true},
+		{name: "平台无流式接口", b: &recordBot{}, enabled: true, group: true, wantAt: true},
+		{name: "无平台外观", enabled: true, group: true, wantAt: true},
+		{name: "平台支持流式", b: streamBase, enabled: true, group: true},
+		{name: "流式开关关闭", b: streamBase, group: true, wantAt: true},
+		{name: "私聊", b: &recordBot{}, enabled: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &AIChatPlugin{}
+			p.cfg.Stream.Enable = tt.enabled
+			opts := p.mainGuideOptions(tt.b, tt.group)
+			if opts.at != tt.wantAt {
+				t.Fatalf("@ 指引开关 = %v，期望 %v", opts.at, tt.wantAt)
+			}
+			if got := strings.Contains(p.buildGuidePrompt(opts), "【@ 指引】"); got != tt.wantAt {
+				t.Fatalf("提示词包含 @ 指引 = %v，期望 %v", got, tt.wantAt)
+			}
+		})
+	}
+	if streamBase.sender.created != 0 {
+		t.Fatal("探测能力不能发送流式消息")
 	}
 }
 

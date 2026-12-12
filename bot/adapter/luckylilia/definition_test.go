@@ -33,6 +33,33 @@ func (f *fakeBaseBot) Stop()                                  {}
 func (f *fakeBaseBot) Go(name string, fn func())              {}
 func (f *fakeBaseBot) TrackWork(label string) func()          { return func() {} }
 
+// streamBaseBot 模拟 core：底座暴露流式接口，QQ 包装器不应继承此能力。
+type streamBaseBot struct{ fakeBaseBot }
+
+func (*streamBaseBot) SendGroupStream(message.QID, msgchain.GroupChain) (bot.StreamHandle, bool) {
+	panic("QQ 包装器不应调用底座流式发送")
+}
+
+func (*streamBaseBot) SendFriendStream(message.QID, msgchain.FriendChain) (bot.StreamHandle, bool) {
+	panic("QQ 包装器不应调用底座流式发送")
+}
+
+func TestQQBotDoesNotExposeStreamSender(t *testing.T) {
+	var base bot.Bot = &streamBaseBot{}
+	if _, ok := base.(bot.StreamSender); !ok {
+		t.Fatal("测试底座应实现流式接口")
+	}
+	for _, src := range []adapter.Adapter{NewLuckyliliaWebSocketAdapter(), NewLuckyliliaHttpAdapter()} {
+		wrapped := adapter.WrapBot(base, src)
+		if _, ok := wrapped.(bot.QQ); !ok {
+			t.Fatal("QQ 包装器应保留 QQ 能力")
+		}
+		if _, ok := wrapped.(bot.StreamSender); ok {
+			t.Fatalf("%T 不支持流式，包装器不应暴露流式接口", src)
+		}
+	}
+}
+
 // plainAdapter 不具备 QQ 能力的适配器（模拟飞书等未来平台）。
 type plainAdapter struct{}
 

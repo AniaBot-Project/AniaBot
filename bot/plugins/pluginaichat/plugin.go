@@ -819,6 +819,10 @@ func (p *AIChatPlugin) processChatBatch(ctx context.Context, b bot.Bot, id messa
 		}
 	} else {
 		for i, seg := range segments {
+			seg = stripReplyAt(seg)
+			if strings.TrimSpace(seg) == "" {
+				continue
+			}
 			builder := msgchain.Builder().Friend()
 			builder.Text(seg)
 			if _, success := b.SendFriendMsg(id, builder.Build()); success {

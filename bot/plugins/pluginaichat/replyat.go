@@ -86,18 +86,23 @@ func splitReplyAt(text string) []replyAtPart {
 }
 
 // parseReplyAtID 把占位符里的 ID 规范化为框架 QID：纯数字按 QQ 补 qq: 前缀，
-// 其余平台 ID（qq: / tg: / fs: …）原样保留。空 ID、"all"（@全体成员）与含空白
-// 的垃圾值不解析——@全体成员影响面太大，是否允许应由产品显式决定，不开放给
-// 模型随手写。
+// 其余平台 ID（qq: / tg: / fs: …）原样保留。空 ID、裸或带平台前缀的 "all"
+// （@全体成员）与含空白的垃圾值不解析——@全体成员影响面太大，是否允许应由
+// 产品显式决定，不开放给模型随手写。
 func parseReplyAtID(raw string) (message.QID, bool) {
 	id := strings.TrimSpace(raw)
-	if id == "" || strings.EqualFold(id, "all") {
+	if id == "" || strings.ContainsAny(id, " \t\n") {
 		return "", false
 	}
-	if strings.ContainsAny(id, " \t\n") {
+	qid := message.FromString(id)
+	target := qid.String()
+	if _, local, ok := strings.Cut(target, ":"); ok {
+		target = local
+	}
+	if strings.EqualFold(target, "all") {
 		return "", false
 	}
-	return message.FromString(id), true
+	return qid, true
 }
 
 // stripReplyAt 去掉文本中生效的 @ 占位符，保留其余内容。用于私聊、流式回复与
