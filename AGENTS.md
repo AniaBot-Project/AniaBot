@@ -524,7 +524,10 @@ up in a snapshot. Tests: `contextpanel_test.go`, `adminpanel/contexts_test.go`.
   【当前对话场景】 (session ID, group name/member count, sender-prefix explanation) at the end.
   Block set is trimmed per session kind: orchestration is main-session only, sub-agents get
   memory/KB only, the panel chat room and group sessions that use stream replies do not get
-  【@ 指引】. The orchestration guide (8 numbered items) tells the main AI to delegate
+  【@ 指引】. OneBot v11 facades (`qqBot` / `lilBot`) deliberately do not implement
+  `bot.StreamSender`, even when their embedded `bot.Bot` wraps core, so enabling the stream
+  config keeps the @ guide and one-shot replies on QQ. The orchestration guide (8 numbered
+  items) tells the main AI to delegate
   multi-step work to `subagent_run`, launch independent subagents in the same reply, never
   wait/poll after delegating, keep the main dialogue for decompose/summarize/report, prefer
   `task_handoff` over ending early when a turn runs long, use `goal_create` for multi-turn
@@ -541,7 +544,9 @@ up in a snapshot. Tests: `contextpanel_test.go`, `adminpanel/contexts_test.go`.
   group send path — final reply segments, merged-forward nodes, `SendText`/`send_message`,
   clock pushes and proactive messages (`replyat.go`). The first reply segment still carries
   the batch's auto-@ mentions, followed by the parsed ones. Private chat, stream display and
-  the panel chat room strip the placeholder instead (they have no real at-segment).
+  the panel chat room strip the placeholder instead (they have no real at-segment); private
+  final-reply fragments that become blank are skipped. The parser rejects bare and
+  platform-prefixed `all` targets case-insensitively, so models cannot trigger @everyone.
 - `chatconsole.go` backs the panel 试聊室: same pipeline (prompt/memory/KB/tools) but replies
   only render in the panel, are written to the query log/token stats, and don't consume quota.
 - `promptmanager.go` applies per-group/friend prompt overrides (`files.prompt_json`), hot
@@ -638,7 +643,9 @@ up in a snapshot. Tests: `contextpanel_test.go`, `adminpanel/contexts_test.go`.
   task instructions, results and `meta.tool_calls` steps can be multi-MB, so sending them for the
   whole list made the endpoint huge. `AgentTasksExport`/`AgentTasksClear` back
   `GET /api/agent-tasks/export` and `DELETE /api/agent-tasks` (status/kind/keyword filters,
-  clear only deletes **finished** rows); `AgentGoals()` lists `active` rows from `ania_agent_goal`
+  clear only deletes **finished** rows). List/export/clear keywords are trimmed and matched
+  case-insensitively against title/ID/session key only, never hidden prompt content;
+  `AgentGoals()` lists `active` rows from `ania_agent_goal`
   (`GET /api/agent-goals`). Missing SQL backend or query failure returns an empty slice.
   `AgentTasks` excludes legacy `turn` rows (their canonical record is the Query log), so the page
   only lists real background work; clicking a row opens a detail modal (matching the Query-log

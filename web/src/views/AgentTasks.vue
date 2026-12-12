@@ -517,7 +517,7 @@ async function openTaskByID(id) {
 
 // 显式选择具体类型时按类型筛选
 const filtered = computed(() => {
-  const kw = filters.keyword.toLowerCase()
+  const kw = filters.keyword.trim().toLowerCase()
   return tasks.value.filter((t) => {
     if (filters.status && t.status !== filters.status) return false
     if (filters.kind && t.kind !== filters.kind) return false

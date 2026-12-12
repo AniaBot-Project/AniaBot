@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/jeanhua/AniaBot/common/plugininfo"
 )
 
 // TestAgentTasksExcludesLegacyTurnRows 面板后台任务数据源不再返回历史 turn 行：
@@ -94,5 +96,86 @@ func TestAgentTaskDetail(t *testing.T) {
 	}
 	if _, ok := p.AgentTaskDetail(turn.ID); ok {
 		t.Fatal("历史 turn 行不应返回详情")
+	}
+}
+
+// TestAgentTasksKeywordExportAndClear 导出与清除只按列表可见的标题/ID/会话键
+// 匹配关键词：仅指令命中的任务保留，命中的运行中/排队/等待任务仍不可清除。
+func TestAgentTasksKeywordExportAndClear(t *testing.T) {
+	store, db := newTaskTestStore(t)
+	p := &AIChatPlugin{taskStore: store, historyDB: db}
+	ctx := context.Background()
+	const base = int64(1_700_000_000)
+	cases := []struct {
+		id      string
+		title   string
+		session string
+		prompt  string
+		status  string
+		matched bool
+		removed bool
+	}{
+		{"t-prompt-only", "隐藏指令", "g:1", "needle 只出现在指令中", taskStatusCompleted, false, false},
+		{"t-title", "Needle 调研", "g:1", "完整任务指令", taskStatusCompleted, true, true},
+		{"t-needle-id", "失败任务", "g:1", "完整任务指令", taskStatusFailed, true, true},
+		{"t-session", "已取消任务", "g:needle", "完整任务指令", taskStatusCancelled, true, true},
+		{"t-running", "needle 运行中", "g:1", "完整任务指令", taskStatusRunning, true, false},
+		{"t-queued", "needle 排队中", "g:1", "完整任务指令", taskStatusQueued, true, false},
+		{"t-waiting", "needle 等待中", "g:1", "完整任务指令", taskStatusWaiting, true, false},
+	}
+	for i, c := range cases {
+		task := taskFixture(c.session, base+int64(i))
+		task.ID = c.id
+		task.Title = c.title
+		task.Prompt = c.prompt
+		task.Status = c.status
+		if c.removed || c.status == taskStatusCompleted {
+			task.FinishedAt = base + 100
+		}
+		if err := store.Create(ctx, task); err != nil {
+			t.Fatalf("Create %s: %v", c.id, err)
+		}
+	}
+
+	// 列表仍是轻量行，不为关键词筛选重新返回任务指令。
+	list := p.AgentTasks(100)
+	if len(list) != len(cases) {
+		t.Fatalf("列表行数 = %d, want %d", len(list), len(cases))
+	}
+	for _, task := range list {
+		if task.Prompt != "" {
+			t.Fatalf("列表不应返回任务指令: %+v", task)
+		}
+	}
+
+	filter := plugininfo.AgentTaskFilter{Keyword: " NEEDLE "}
+	exported := p.AgentTasksExport(filter)
+	seen := make(map[string]bool, len(exported))
+	for _, task := range exported {
+		seen[task.ID] = true
+		if task.Prompt != "完整任务指令" {
+			t.Fatalf("导出仍应保留完整任务指令: %+v", task)
+		}
+	}
+	if len(exported) != len(cases)-1 {
+		t.Fatalf("导出行数 = %d, want %d", len(exported), len(cases)-1)
+	}
+	for _, c := range cases {
+		if seen[c.id] != c.matched {
+			t.Errorf("%s 导出命中 = %v, want %v", c.id, seen[c.id], c.matched)
+		}
+	}
+
+	if removed := p.AgentTasksClear(filter); removed != 3 {
+		t.Fatalf("清除行数 = %d, want 3", removed)
+	}
+	for _, c := range cases {
+		_, exists, err := store.Get(ctx, c.id)
+		if err != nil {
+			t.Fatalf("Get %s: %v", c.id, err)
+		}
+		if exists == c.removed {
+			t.Errorf("%s 清除后存在 = %v, want %v", c.id, exists, !c.removed)
+		}
 	}
 }

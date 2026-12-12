@@ -442,20 +442,20 @@ func (s *taskStore) DeleteFinishedBefore(ctx context.Context, cutoff int64) (int
 
 // taskFilter 后台任务日志的筛选条件（面板导出/清除用）。Status/Kind 下推到 SQL；
 // Keyword 在 Go 侧做不区分大小写的最终判定——各数据库 LIKE 的大小写与排序规则
-// 不同，面板列表本身也按 Go 侧口径过滤，两边结果才一致。
+// 不同；匹配范围与前端轻量列表一致，只包含标题、任务 ID 和会话键。
 type taskFilter struct {
 	Status  string
 	Kind    string
 	Keyword string
 }
 
-// matchKeyword 关键词是否命中标题 / 任务 ID / 会话键 / 任务指令（不区分大小写）。
+// matchKeyword 关键词是否命中列表可见的标题 / 任务 ID / 会话键（不区分大小写）。
 func (f taskFilter) matchKeyword(t *agentTask) bool {
 	kw := strings.ToLower(strings.TrimSpace(f.Keyword))
 	if kw == "" || t == nil {
 		return true
 	}
-	for _, s := range []string{t.Title, t.ID, t.SessionKey, t.Prompt} {
+	for _, s := range []string{t.Title, t.ID, t.SessionKey} {
 		if strings.Contains(strings.ToLower(s), kw) {
 			return true
 		}

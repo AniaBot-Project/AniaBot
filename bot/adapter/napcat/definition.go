@@ -50,6 +50,8 @@ func init() {
 }
 
 // qqBot QQ 平台事件的外观 bot：嵌入公共 bot.Bot，额外暴露 QQ 专属能力。
+// OneBot v11 无消息编辑 API，不实现 bot.StreamSender；嵌入接口也不会提升
+// 底层 core 的流式方法。
 type qqBot struct {
 	bot.Bot
 	qq adapter.QQExt
@@ -132,17 +134,6 @@ func (q *qqBot) RefreshMediaURL(kind, fileId, groupId, userId string) (string, b
 // （AI 语音、戳一戳、群签到、群成员信息等，见 aitool.QQTools）。
 func (q *qqBot) AITools(ctx aitool.Context) []aitool.Tool {
 	return aitool.QQTools(ctx, q.qq)
-}
-
-// SendGroupStream/SendFriendStream 显式覆盖为不支持：qqBot 嵌入 bot.Bot 接口，
-// 不覆盖会把 *AniaBot 的 StreamSender 方法提升上来，使插件断言 bot.StreamSender
-// 意外成功。OneBot v11 无消息编辑 API，QQ 平台流式回复退化为一次性。
-func (q *qqBot) SendGroupStream(groupId message.QID, chain msgchain.GroupChain) (bot.StreamHandle, bool) {
-	return nil, false
-}
-
-func (q *qqBot) SendFriendStream(userId message.QID, chain msgchain.FriendChain) (bot.StreamHandle, bool) {
-	return nil, false
 }
 
 func (n *napcatWebSocketAdapter) Name() string     { return "napcat" }

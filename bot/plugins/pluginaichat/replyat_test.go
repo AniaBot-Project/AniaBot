@@ -1,10 +1,16 @@
 package pluginaichat
 
 import (
+	"context"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 
+	"github.com/jeanhua/AniaBot/bot/component/aichat"
 	"github.com/jeanhua/AniaBot/common/model/message"
 	"github.com/jeanhua/AniaBot/common/msgchain"
 )
@@ -141,6 +147,93 @@ func TestAppendGroupReply(t *testing.T) {
 		segs := builder.Build().GetGroupMsg()
 		assertSegments(t, segs, []string{"at:qq:9", "text: 重复"})
 	})
+}
+
+// TestParseReplyAtID 校验去掉平台前缀后的全体提及目标，同时保留各平台用户 ID。
+func TestParseReplyAtID(t *testing.T) {
+	for _, tt := range []struct {
+		raw  string
+		want message.QID
+		ok   bool
+	}{
+		{raw: "all"},
+		{raw: "ALL"},
+		{raw: "qq:all"},
+		{raw: "qq:ALL"},
+		{raw: "lil:all"},
+		{raw: " lil:All "},
+		{raw: "tg:all"},
+		{raw: "fs:all"},
+		{raw: "dc:all"},
+		{raw: ""},
+		{raw: "qq:12 3"},
+		{raw: "qq:12\t3"},
+		{raw: "123", want: "qq:123", ok: true},
+		{raw: "qq:123", want: "qq:123", ok: true},
+		{raw: "lil:123", want: "lil:123", ok: true},
+		{raw: "tg:123", want: "tg:123", ok: true},
+		{raw: "fs:ou_123", want: "fs:ou_123", ok: true},
+		{raw: "dc:123", want: "dc:123", ok: true},
+		{raw: "fs:ou_all", want: "fs:ou_all", ok: true},
+	} {
+		t.Run(tt.raw, func(t *testing.T) {
+			got, ok := parseReplyAtID(tt.raw)
+			if got != tt.want || ok != tt.ok {
+				t.Fatalf("parseReplyAtID(%q) = (%q, %v)，期望 (%q, %v)", tt.raw, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
+// TestAppendGroupReplyRejectsAll 带平台前缀的全体提及不能进入出站消息链。
+func TestAppendGroupReplyRejectsAll(t *testing.T) {
+	for _, id := range []string{"all", "ALL", "qq:all", "qq:ALL", "lil:all", "lil:All"} {
+		t.Run(id, func(t *testing.T) {
+			builder := msgchain.Builder().Group()
+			appendGroupReply(builder, "通知[at:id:"+id+"]", nil)
+			assertSegments(t, builder.Build().GetGroupMsg(), []string{"text:通知"})
+		})
+	}
+}
+
+// TestProcessChatBatchFriendStripsAt 最终私聊回复须清理占位符，保留代码围栏内容，
+// 且清理后为空的片段不能发送空消息。
+func TestProcessChatBatchFriendStripsAt(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		reply string
+		want  []string
+	}{
+		{name: "普通文本", reply: "你好", want: []string{"你好"}},
+		{name: "提及占位符", reply: "你好 [at:id:qq:123]", want: []string{"你好 "}},
+		{name: "代码围栏", reply: "示例\n```\n[at:id:qq:123]\n```\n再见[at:id:lil:456]", want: []string{"示例\n```\n[at:id:qq:123]\n```\n再见"}},
+		{name: "多个片段", reply: "一[at:id:qq:123]\n|||\n二[at:id:tg:456]", want: []string{"一", "二"}},
+		{name: "仅含占位符", reply: "[at:id:qq:123]"},
+		{name: "忽略空片段", reply: "[at:id:qq:123]\n|||\n保留[at:id:qq:456]", want: []string{"保留"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fakePlainChatReply(w, tt.reply)
+			}))
+			defer srv.Close()
+			p := &AIChatPlugin{cfg: aiChatConfig{BaseURL: srv.URL, APIKey: "k", Model: "m", MaxContextTokens: 128000}}
+			p.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+			chat, err := aichat.NewChatBot(srv.URL, "k", "m", "系统提示", 128000, nil, nil)
+			if err != nil {
+				t.Fatalf("NewChatBot 失败: %v", err)
+			}
+			b := &recordBot{}
+			msg := testGroupMsg(1001, "你好")
+			msg.MessageType = "private"
+			msg.GroupId = ""
+			if !p.processChatBatch(context.Background(), b, msg.Sender.UserId, false, chat, []message.Message{msg}) {
+				t.Fatal("私聊批次应成功")
+			}
+			if got := b.sent(); !slices.Equal(got, tt.want) {
+				t.Fatalf("发送文本 = %q，期望 %q", got, tt.want)
+			}
+		})
+	}
 }
 
 // assertSegments 按 "type:值" 形式断言消息段序列（text 取文本，at 取 qq）。

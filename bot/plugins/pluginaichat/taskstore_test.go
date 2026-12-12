@@ -549,7 +549,7 @@ func TestTaskDeleteFinishedBefore(t *testing.T) {
 
 // ---- 面板导出/清除 ----
 
-// TestTaskListFiltered 筛选：status/kind 精确匹配、keyword 命中标题/ID/会话键/指令
+// TestTaskListFiltered 筛选：status/kind 精确匹配、keyword 只命中标题/ID/会话键
 // （不区分大小写），turn 历史行不出现，结果按 updated_at 倒序。
 func TestTaskListFiltered(t *testing.T) {
 	ctx := context.Background()
@@ -568,7 +568,7 @@ func TestTaskListFiltered(t *testing.T) {
 		}
 		return task
 	}
-	add("g:1", taskKindSubagent, taskStatusCompleted, "调研 Go 并发", "整理 goroutine 调度资料", 100)
+	goTask := add("g:1", taskKindSubagent, taskStatusCompleted, "调研 Go 并发", "整理 goroutine 调度资料", 100)
 	add("g:1", taskKindSubagent, taskStatusRunning, "汇总周报", "把本周变更写成周报", 200)
 	add("f:2", taskKindTeamRun, taskStatusCompleted, "团队并行调研", "调研三种方案", 300)
 	add("g:3", taskKindTurn, taskStatusCompleted, "旧回合", "历史遗留行", 400) // 面板不返回
@@ -583,7 +583,10 @@ func TestTaskListFiltered(t *testing.T) {
 		{"按状态", taskFilter{Status: taskStatusCompleted}, []string{"团队并行调研", "调研 Go 并发"}},
 		{"按类型", taskFilter{Kind: taskKindSubagent}, []string{"汇总周报", "调研 Go 并发"}},
 		{"标题关键词", taskFilter{Keyword: "调研"}, []string{"团队并行调研", "调研 Go 并发"}},
-		{"指令关键词（大小写不敏感）", taskFilter{Keyword: "VITE"}, []string{"构建失败"}},
+		{"标题大小写与空白", taskFilter{Keyword: " GO "}, []string{"调研 Go 并发"}},
+		{"任务ID关键词", taskFilter{Keyword: strings.ToUpper(goTask.ID)}, []string{"调研 Go 并发"}},
+		{"会话关键词", taskFilter{Keyword: "F:2"}, []string{"团队并行调研"}},
+		{"隐藏指令不参与匹配", taskFilter{Keyword: "VITE"}, nil},
 		{"组合条件", taskFilter{Status: taskStatusCompleted, Kind: taskKindSubagent, Keyword: "go"}, []string{"调研 Go 并发"}},
 		{"无命中", taskFilter{Keyword: "不存在的词"}, nil},
 	}

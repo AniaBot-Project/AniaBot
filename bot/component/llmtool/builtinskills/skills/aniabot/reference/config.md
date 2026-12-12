@@ -294,7 +294,7 @@
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `stream.enable` | `true` | 平台支持时逐字流式回复（飞书卡片/Telegram/Discord 编辑消息），失败退化一次性发送 |
+| `stream.enable` | `true` | 平台支持时逐字流式回复（飞书卡片/Telegram/Discord 编辑消息），失败退化一次性发送；QQ（NapCat/Luckylilia）始终一次性回复并保留 @ 使用指引 |
 | `quota.enable` | `false` | 每日 Token 配额 |
 | `quota.daily_tokens` | `0` | 每会话每日上限，0 不限 |
 | `quota.global_daily_tokens` | `0` | 全局每日上限，0 不限 |

@@ -480,17 +480,17 @@ function filterTaskLogs(c) {
 }
 
 // 后台任务日志筛选（导出/清除共用，列表不返回大字段）：与面板导出的后端筛选口径
-// 一致，关键词不区分大小写匹配标题 / 任务 ID / 会话键 / 任务指令。
+// 一致，关键词不区分大小写匹配列表可见的标题 / 任务 ID / 会话键。
 function filterAgentTasks(c) {
   let list = state.agentTasks.filter((x) => x.kind !== 'turn')
   const status = c.query.get('status')
   const kind = c.query.get('kind')
-  const keyword = (c.query.get('keyword') || '').toLowerCase()
+  const keyword = (c.query.get('keyword') || '').trim().toLowerCase()
   if (status) list = list.filter((x) => x.status === status)
   if (kind) list = list.filter((x) => x.kind === kind)
   if (keyword) {
     list = list.filter((x) =>
-      [x.title, x.id, x.session_key, x.prompt].some((s) => (s || '').toLowerCase().includes(keyword)))
+      [x.title, x.id, x.session_key].some((s) => (s || '').toLowerCase().includes(keyword)))
   }
   return list
 }
