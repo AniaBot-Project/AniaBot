@@ -376,6 +376,8 @@ export const api = {
   // 重启 Bot：force=false 时先等待进行中的消息 / AI 请求完成（超时自动强制重启），
   // force=true 立即强制重启
   restart: (force = false) => request('/api/restart', { method: 'POST', body: JSON.stringify({ force }) }),
+  // 取消等待中的重启，Bot 继续运行
+  cancelRestart: () => request('/api/restart/cancel', { method: 'POST' }),
   // 重启等待状态 + 进行中任务快照（面板轮询；boot 变化说明进程已重启）
   getRestartStatus: () => request('/api/restart/status'),
 

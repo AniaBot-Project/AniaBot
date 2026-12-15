@@ -4,9 +4,10 @@
 // 面板、/reboot、自动更新与插件市场都通过 RequestRestart 发起重启：
 //   - 默认等待全部进行中工作结束，最长 DefaultWaitTimeout（可由
 //     bot.restart_wait_timeout_sec 配置，0 = 一直等待）；
-//   - 等待期间可通过 ForceRestart 立即强制重启；
+//   - 等待期间可通过 ForceRestart 立即强制重启，或通过 CancelRestart
+//     取消等待、继续运行进程；
 //   - 等待状态（等待原因、进行中任务明细、剩余时间）由 RestartState 暴露给
-//     面板，前端据此显示「重启等待中」提示与「立即强制重启」按钮。
+//     面板，前端据此显示「重启等待中」提示与「立即强制重启」「取消重启」按钮。
 package sysrestart
 
 import (
@@ -66,7 +67,7 @@ type RestartOptions struct {
 	Reason string
 	// Force 不等待进行中的任务，立即重启。
 	Force bool
-	// OnFailed 重启未能启动（Self 返回）时回调，调用方可清除自身的重启窗口标记。
+	// OnFailed 重启未能启动（Self 返回）或等待期间被取消时回调，调用方可清除自身的重启窗口标记。
 	OnFailed func()
 }
 
@@ -100,6 +101,11 @@ type pendingRestart struct {
 	startedAt time.Time
 	timeout   time.Duration
 	force     atomic.Bool
+	// cancelled 是否在等待期间被取消；cancelCh 在取消时关闭，用于立即唤醒等待循环。
+	cancelled atomic.Bool
+	cancelCh  chan struct{}
+	// committed 是否已进入执行重启阶段（由 stateMu 保护）；一旦提交不可再取消。
+	committed bool
 }
 
 var (
@@ -130,6 +136,7 @@ func RequestRestart(logger *slog.Logger, opts RestartOptions) RestartStatus {
 		opts:      opts,
 		startedAt: time.Now(),
 		timeout:   time.Duration(waitTimeoutNanos.Load()),
+		cancelCh:  make(chan struct{}),
 	}
 	if opts.Force {
 		p.force.Store(true)
@@ -160,6 +167,32 @@ func ForceRestart(logger *slog.Logger) RestartStatus {
 		Reason: "面板强制重启",
 		Force:  true,
 	})
+}
+
+// CancelRestart 取消等待中的重启请求：若重启尚未进入执行阶段则取消等待，
+// 进程继续运行；返回取消后的状态，以及是否确实取消了等待中的重启
+// （没有等待中的重启或已开始执行重启时返回 false）。
+func CancelRestart(logger *slog.Logger) (RestartStatus, bool) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	stateMu.Lock()
+	p := pending
+	if p == nil || p.committed {
+		st := statusLocked()
+		stateMu.Unlock()
+		return st, false
+	}
+	p.cancelled.Store(true)
+	close(p.cancelCh)
+	pending = nil
+	st := statusLocked()
+	stateMu.Unlock()
+	logger.Info("已取消重启等待，进程继续运行", "source", p.opts.Source, "reason", p.opts.Reason)
+	if p.opts.OnFailed != nil {
+		p.opts.OnFailed()
+	}
+	return st, true
 }
 
 // RestartState 返回当前重启状态与进行中工作快照（不修改任何状态）。
@@ -210,13 +243,20 @@ func runPendingRestart(logger *slog.Logger, p *pendingRestart) {
 	}
 	deadlineHit := false
 	for {
+		if p.cancelled.Load() {
+			logger.Info("重启等待被取消，进程继续运行", "source", p.opts.Source, "reason", p.opts.Reason)
+			return
+		}
 		if p.force.Load() {
 			logger.Info("重启请求被强制立即执行", "source", p.opts.Source)
 			break
 		}
 		if workstate.Snapshot().Count == 0 {
 			// 空闲确认期：给刚刚结束/刚开始的边界留一点余量
-			time.Sleep(restartGraceDelay)
+			if waitOrCancel(p, restartGraceDelay) {
+				logger.Info("重启等待被取消，进程继续运行", "source", p.opts.Source, "reason", p.opts.Reason)
+				return
+			}
 			if p.force.Load() || workstate.Snapshot().Count == 0 {
 				break
 			}
@@ -228,8 +268,21 @@ func runPendingRestart(logger *slog.Logger, p *pendingRestart) {
 				"busy", workstate.Snapshot().Count, "timeout", p.timeout)
 			break
 		}
-		time.Sleep(restartPollInterval)
+		if waitOrCancel(p, restartPollInterval) {
+			logger.Info("重启等待被取消，进程继续运行", "source", p.opts.Source, "reason", p.opts.Reason)
+			return
+		}
 	}
+
+	// 提交执行：与 CancelRestart 在 stateMu 下串行化，提交后不再允许取消。
+	stateMu.Lock()
+	if p.cancelled.Load() {
+		stateMu.Unlock()
+		logger.Info("重启等待被取消，进程继续运行", "source", p.opts.Source, "reason", p.opts.Reason)
+		return
+	}
+	p.committed = true
+	stateMu.Unlock()
 
 	logger.Info("准备重启 AniaBot", "busy", workstate.Snapshot().Count,
 		"source", p.opts.Source, "reason", p.opts.Reason, "deadline_hit", deadlineHit)
@@ -244,5 +297,17 @@ func runPendingRestart(logger *slog.Logger, p *pendingRestart) {
 	logger.Error("重启未能启动，已取消本次重启请求")
 	if p.opts.OnFailed != nil {
 		p.opts.OnFailed()
+	}
+}
+
+// waitOrCancel 等待指定时长；若重启被取消则立即返回 true。
+func waitOrCancel(p *pendingRestart, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-p.cancelCh:
+		return true
+	case <-timer.C:
+		return false
 	}
 }

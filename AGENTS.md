@@ -342,13 +342,16 @@ Rules that most often break plugins:
   plugin chains, notice broadcasts, platform events and interaction callbacks;
   `pluginaichat` registers AI turns, panel 试聊 requests, clock runs, proactive generations,
   async subagents, team runs and workflows. `sysrestart` (`RequestRestart` / `ForceRestart` /
-  `RestartState`) waits for the count to hit zero (600ms idle confirmation, capped by
-  `bot.restart_wait_timeout_sec`, default 300s, 0 = unlimited) before calling `Self`, and
-  exposes the wait state as `GET /api/restart/status` (boot id + busy count + item list). All
-  restart paths — panel button, `/reboot [force]`, auto-update finish, marketplace finish —
+  `CancelRestart` / `RestartState`) waits for the count to hit zero (600ms idle confirmation,
+  capped by `bot.restart_wait_timeout_sec`, default 300s, 0 = unlimited) before calling `Self`,
+  and exposes the wait state as `GET /api/restart/status` (boot id + busy count + item list).
+  All restart paths — panel button, `/reboot [force]`, auto-update finish, marketplace finish —
   go through `sysrestart.RequestRestart`; update/marketplace refuse to start while a restart
   is already pending. The panel polls the status endpoint: it shows a global 重启等待中 banner
-  with the item list and a force button, and reloads when the boot id changes. Plugins can
+  with the item list, a force button and a cancel button (`POST /api/restart/cancel` →
+  `sysrestart.CancelRestart`, which cancels the wait before the restart commits, invokes the
+  request's `OnFailed` callback and returns `canceled`), and reloads when the boot id changes.
+  Plugins can
   register one-shot background work through `b.TrackWork(label)` (`bot.Bot` method → core →
   `workstate.Begin(KindPlugin, …)`); events/notice/interaction handlers are tracked
   automatically, and long-lived service loops must not be registered. Work started with bare
