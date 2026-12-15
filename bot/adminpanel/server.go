@@ -442,6 +442,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/qrlogin/{platform}/status", s.requireAuth(http.HandlerFunc(s.handleQRLoginStatus)))
 	s.mux.Handle("POST /api/qrlogin/{platform}/verify", s.requireAuth(http.HandlerFunc(s.handleQRLoginVerify)))
 	s.mux.Handle("POST /api/restart", s.requireAuth(http.HandlerFunc(s.handleRestart)))
+	s.mux.Handle("POST /api/restart/cancel", s.requireAuth(http.HandlerFunc(s.handleRestartCancel)))
 	s.mux.Handle("GET /api/restart/status", s.requireAuth(http.HandlerFunc(s.handleRestartStatus)))
 	s.registerChatConsoleRoutes()
 	s.registerContextRoutes()
@@ -2374,6 +2375,15 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 	oplog.Record(oplog.CategorySystem, "restart",
 		fmt.Sprintf("面板请求重启 Bot（等待 %d 个进行中的任务完成），IP: %s", st.Busy, clientIP(r)))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pending": st.Pending, "busy": st.Busy, "status": st})
+}
+
+// handleRestartCancel 取消等待中的重启请求，进程继续运行。
+func (s *Server) handleRestartCancel(w http.ResponseWriter, r *http.Request) {
+	st, canceled := sysrestart.CancelRestart(s.opt.Logger)
+	if canceled {
+		oplog.Record(oplog.CategorySystem, "restart", "面板取消重启等待，IP: "+clientIP(r))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "canceled": canceled, "status": st})
 }
 
 // handleRestartStatus 返回重启等待状态与进行中任务快照（面板轮询）。

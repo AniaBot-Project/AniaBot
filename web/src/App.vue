@@ -124,9 +124,19 @@
               </li>
             </ul>
           </div>
-          <Button type="default" size="small" danger :disabled="forcingRestart" @click="onForceRestart">
-            {{ forcingRestart ? '重启中…' : '立即强制重启' }}
-          </Button>
+          <div class="flex items-center gap-2 shrink-0">
+            <Button
+              type="text"
+              size="small"
+              :disabled="cancellingRestart || forcingRestart || restart.forced"
+              @click="onCancelRestart"
+            >
+              {{ cancellingRestart ? '取消中…' : '取消重启' }}
+            </Button>
+            <Button type="default" size="small" danger :disabled="forcingRestart || cancellingRestart" @click="onForceRestart">
+              {{ forcingRestart ? '重启中…' : '立即强制重启' }}
+            </Button>
+          </div>
         </div>
       </div>
       <div class="px-3 sm:px-5 xl:px-7 pt-4 sm:pt-5 pb-10 safe-bottom flex-1">
@@ -274,6 +284,7 @@ const restart = reactive({
   started_at: 0,
 })
 const forcingRestart = ref(false)
+const cancellingRestart = ref(false)
 const restartBannerEl = ref(null)
 let restartTimer = null
 let bootId = '' // 进程实例标识：变化说明 Bot 已重启，自动刷新页面
@@ -321,7 +332,7 @@ async function pollRestart() {
     if (s.boot) bootId = s.boot
     const wasPending = restart.pending
     Object.assign(restart, s)
-    if (wasPending && !s.pending) {
+    if (wasPending && !s.pending && !cancellingRestart.value) {
       Notification.error({ message: '重启未能启动，已取消本次重启等待' })
     }
   } catch {
@@ -371,6 +382,27 @@ async function onForceRestart() {
     // 进程可能已开始重启
   } finally {
     forcingRestart.value = false
+  }
+}
+
+// onCancelRestart 取消等待中的重启，Bot 继续运行。
+async function onCancelRestart() {
+  if (cancellingRestart.value || forcingRestart.value) return
+  cancellingRestart.value = true
+  try {
+    const r = await api.cancelRestart()
+    if (r.status) Object.assign(restart, r.status)
+    if (r.canceled) {
+      Notification.success({ message: '已取消重启等待，Bot 继续运行' })
+    } else if (r.status?.pending) {
+      Notification.warning({
+        message: r.status.forced ? '已请求强制重启，无法取消' : '重启已进入执行阶段，无法取消',
+      })
+    }
+  } catch ($e) {
+    Notification.error({ message: $e?.message || '取消重启失败，请稍后重试' })
+  } finally {
+    cancellingRestart.value = false
   }
 }
 

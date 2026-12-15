@@ -38,3 +38,24 @@ func TestHandleRestartStatusJSON(t *testing.T) {
 		t.Fatalf("未等待重启时剩余时间应为 -1, got %d", st.RemainingSec)
 	}
 }
+
+// TestHandleRestartCancelJSON 取消接口在无等待重启时返回 canceled=false。
+func TestHandleRestartCancelJSON(t *testing.T) {
+	s := &Server{}
+	rec := httptest.NewRecorder()
+	s.handleRestartCancel(rec, httptest.NewRequest(http.MethodPost, "/api/restart/cancel", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("状态码 = %d, want 200", rec.Code)
+	}
+	var resp struct {
+		OK       bool                     `json:"ok"`
+		Canceled bool                     `json:"canceled"`
+		Status   sysrestart.RestartStatus `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("响应不是合法 JSON: %v (%s)", err, rec.Body.String())
+	}
+	if !resp.OK || resp.Canceled || resp.Status.Pending {
+		t.Fatalf("无等待重启时响应错误: %+v", resp)
+	}
+}

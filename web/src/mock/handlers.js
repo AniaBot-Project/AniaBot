@@ -868,6 +868,7 @@ const routes = [
   { m: 'GET', re: /^\/api\/plugins$/, h: () => plugins },
   { m: 'GET', re: /^\/api\/balance$/, h: () => ({ ...rebase(seedBalance), updated_at: toLocalIso(new Date(Date.now() - 120_000)) }) },
   { m: 'POST', re: /^\/api\/restart$/, h: () => { addOpLog('system', 'restart', '面板请求重启 Bot，IP: 127.0.0.1'); return { ok: true, pending: false, busy: 0, status: demoRestartStatus } } },
+  { m: 'POST', re: /^\/api\/restart\/cancel$/, h: () => ({ ok: true, canceled: false, status: demoRestartStatus }) },
   { m: 'GET', re: /^\/api\/restart\/status$/, h: () => demoRestartStatus },
 
   // 通讯录

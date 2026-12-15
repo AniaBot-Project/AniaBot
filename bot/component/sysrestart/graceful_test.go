@@ -160,6 +160,104 @@ func TestRestartFailedClearsPending(t *testing.T) {
 	}
 }
 
+// TestCancelRestartDuringWait 等待期间取消重启：进程不重启，状态恢复非 pending。
+func TestCancelRestartDuringWait(t *testing.T) {
+	withCleanRestartState(t)
+	SetDefaultWaitTimeout(time.Minute)
+	var called atomic.Int32
+	selfRestart = func(*slog.Logger) { called.Add(1) }
+
+	end := workstate.Begin(workstate.KindTurn, "AI 回合")
+	RequestRestart(testLogger(), RestartOptions{Source: "panel", Reason: "测试重启"})
+	st, canceled := CancelRestart(testLogger())
+	if !canceled {
+		t.Fatal("等待中的重启应可取消")
+	}
+	if st.Pending {
+		t.Fatalf("取消后不应再为 pending: %+v", st)
+	}
+	end()
+	time.Sleep(900 * time.Millisecond) // 超过空闲确认时长，确认不会再触发重启
+	if got := called.Load(); got != 0 {
+		t.Fatalf("取消后不应重启进程, called=%d", got)
+	}
+	if st := RestartState(); st.Pending {
+		t.Fatalf("取消后状态仍为 pending: %+v", st)
+	}
+}
+
+// TestCancelRestartDuringGraceDelay 空闲确认期内取消也能立刻生效。
+func TestCancelRestartDuringGraceDelay(t *testing.T) {
+	withCleanRestartState(t)
+	SetDefaultWaitTimeout(time.Minute)
+	var called atomic.Int32
+	selfRestart = func(*slog.Logger) { called.Add(1) }
+
+	RequestRestart(testLogger(), RestartOptions{Source: "panel", Reason: "测试重启"})
+	time.Sleep(50 * time.Millisecond)
+	if _, canceled := CancelRestart(testLogger()); !canceled {
+		t.Fatal("空闲确认期内的重启应可取消")
+	}
+	time.Sleep(900 * time.Millisecond)
+	if got := called.Load(); got != 0 {
+		t.Fatalf("取消后不应重启进程, called=%d", got)
+	}
+}
+
+// TestCancelRestartNoPending 没有等待中的重启时取消返回 false。
+func TestCancelRestartNoPending(t *testing.T) {
+	withCleanRestartState(t)
+	st, canceled := CancelRestart(testLogger())
+	if canceled {
+		t.Fatal("没有等待中的重启时不应报告取消成功")
+	}
+	if st.Pending {
+		t.Fatalf("状态不应为 pending: %+v", st)
+	}
+}
+
+// TestCancelRestartInvokesOnFailed 取消等待时回调 OnFailed 以便调用方清理重启标记。
+func TestCancelRestartInvokesOnFailed(t *testing.T) {
+	withCleanRestartState(t)
+	SetDefaultWaitTimeout(time.Minute)
+	selfRestart = func(*slog.Logger) {}
+	failed := make(chan struct{}, 1)
+
+	end := workstate.Begin(workstate.KindTurn, "AI 回合")
+	defer end()
+	RequestRestart(testLogger(), RestartOptions{
+		Source:   "update",
+		Reason:   "测试重启",
+		OnFailed: func() { failed <- struct{}{} },
+	})
+	if _, canceled := CancelRestart(testLogger()); !canceled {
+		t.Fatal("等待中的重启应可取消")
+	}
+	if !waitCalled(t, failed, time.Second) {
+		t.Fatal("取消等待应回调 OnFailed")
+	}
+}
+
+// TestCancelRestartAfterCommit 已进入执行阶段的重启不可取消。
+func TestCancelRestartAfterCommit(t *testing.T) {
+	withCleanRestartState(t)
+	SetDefaultWaitTimeout(time.Minute)
+	result := make(chan bool, 1)
+	selfRestart = func(*slog.Logger) {
+		_, canceled := CancelRestart(testLogger())
+		result <- canceled
+	}
+	RequestRestart(testLogger(), RestartOptions{Source: "panel", Reason: "测试重启"})
+	select {
+	case canceled := <-result:
+		if canceled {
+			t.Fatal("已开始执行的重启不应被取消")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("空闲时应自动进入重启")
+	}
+}
+
 // TestRestartStateReportsBusyWithoutPending 没有重启请求时也返回进行中任务。
 func TestRestartStateReportsBusyWithoutPending(t *testing.T) {
 	withCleanRestartState(t)
