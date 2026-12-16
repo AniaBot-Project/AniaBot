@@ -300,27 +300,25 @@ type sessionConfig struct {
 	NoMentionClear int `cfg:"no_mention_clear" label:"未@自动清空阈值（条）" group:"AI 对话 · 会话驻留" default:"30" help:"群聊连续未@消息达到该条数后自动清空该群对话历史并卸载动态加载的 MCP 工具，下次 @ 即开新对话；计数跨重启保留（每 10 条落盘一次，重启后继续累计），会话被闲置回收时计数不清零、在下次 @ 时补清；0 表示关闭自动清空"`
 }
 
-// turnConfig 回合（单次 AI 回复）的时间预算与循环保护配置。
-//
-// 与 bot.msg_event_timeout_sec 的关系：框架事件超时只约束消息入口（其他插件），
-// AI 回合不再使用它。回合自身的兜底是「软截止 + 硬截止 + 看门狗」：
-//   - 软截止到时只注入一次收尾/交接提醒，不取消；0 关闭；
-//   - 硬截止是最后兜底，到时取消当前回合并提示；0 表示不限制（仅 /stop 与进程关闭可停）；
-//   - 无进展看门狗在模型反复执行相同工具调用时先提醒、后终止，避免死循环烧 token。
-type turnConfig struct {
-	SoftTimeoutSec        int    `cfg:"soft_timeout_sec" label:"软截止(秒)" group:"AI 对话 · 回合与任务" help:"回合运行超过该时长后，向模型注入一次「收尾或转后台」提醒，不取消回合；0 表示关闭" default:"600"`
-	HardTimeoutSec        int    `cfg:"hard_timeout_sec" label:"硬截止(秒)" group:"AI 对话 · 回合与任务" help:"回合运行的最终兜底，超时取消当前回合并提示原因；0 表示不限制（仅 /stop 与进程关闭可停）" default:"14400"`
-	ProgressReminderAfter int    `cfg:"progress_reminder_after" label:"委派提醒阈值(轮)" group:"AI 对话 · 回合与任务" help:"同一回合内工具轮数达到该值时提醒模型考虑委派子代理；没有子代理工具的会话（子代理自身 / 主动互动 / 面板试聊）改用不带工具名的通用收尾提醒；0 表示关闭" default:"6"`
-	RepeatToolWarn        string `cfg:"repeat_tool_warn" label:"重复调用提醒阈值" group:"AI 对话 · 回合与任务" help:"相同工具+参数重复调用达到这些次数时提醒模型换方案，逗号分隔；留空关闭提醒" default:"3,5,8"`
-	NoProgressLimit       int    `cfg:"no_progress_limit" label:"无进展终止阈值(步)" group:"AI 对话 · 回合与任务" help:"相同工具+参数重复调用达到该次数时终止回合并回报原因，防止死循环烧 token；0 表示只提醒不终止" default:"12"`
-}
+// 回合与任务保护的内置常量（不再是面板配置项，行为固定）。
+const (
+	// 软截止：回合运行超过该时长后向模型注入一次「收尾或转后台」提醒，不取消回合。
+	turnSoftTimeoutSec = 600
+	// 硬截止：回合运行的最终兜底，超时取消当前回合并提示原因。
+	turnHardTimeoutSec = 14400
+	// 同一回合内工具轮数达到该值时提醒模型考虑委派子代理。
+	turnProgressReminderAfter = 6
+	// 相同工具+参数重复调用达到该次数时终止回合，防止死循环烧 token。
+	turnNoProgressLimit = 12
 
-// llmGuardConfig 单次 LLM 请求的保护：请求总超时 + 流式空闲超时。
-// 这两项替代原先「回合 5 分钟一刀切」作为上游挂死的兜底，必须保留。
-type llmGuardConfig struct {
-	RequestTimeoutSec    int `cfg:"request_timeout_sec" label:"单次请求超时(秒)" group:"AI 对话 · 回合与任务" help:"单次 LLM HTTP 请求（含流式）的总超时，超时按可重试错误处理；0 表示不限制（不推荐）" default:"600"`
-	StreamIdleTimeoutSec int `cfg:"stream_idle_timeout_sec" label:"流式空闲超时(秒)" group:"AI 对话 · 回合与任务" help:"流式响应超过该时长没有新内容时中断本次请求并重试，防止上游半挂；0 表示不限制" default:"120"`
-}
+	// 单次 LLM HTTP 请求（含流式）的总超时，超时按可重试错误处理。
+	llmRequestTimeoutSec = 600
+	// 流式响应超过该时长没有新内容时中断本次请求并重试，防止上游半挂。
+	llmStreamIdleTimeoutSec = 120
+)
+
+// turnRepeatToolWarnThresholds 相同工具+参数重复调用的提醒阈值（达到各次数时提醒一次）。
+var turnRepeatToolWarnThresholds = []int{3, 5, 8}
 
 // subagentConfig 子代理配置：委派任务的独立生命周期与资源边界。
 type subagentConfig struct {
@@ -332,17 +330,6 @@ type subagentConfig struct {
 	ResultInlineRunes       int  `cfg:"result_inline_runes" label:"结果内联上限(字符)" group:"AI 对话 · 子代理" help:"异步子代理结果超过该长度时落盘，主 AI 收到摘要 + handle；0 表示不限制" default:"8000"`
 	FinishedTTLMin          int  `cfg:"finished_ttl_min" label:"完成条目追问窗口(分钟)" group:"AI 对话 · 子代理" help:"子代理/团队成员完成后在内存中保留结果的时长，期间可用 subagent_followup 追问；0 表示不保留（完成后不可追问）" default:"30"`
 	MaxFollowupsPerTask     int  `cfg:"max_followups_per_task" label:"单任务追问上限" group:"AI 对话 · 子代理" help:"同一个原始任务最多可追问的次数（按追问链根任务统计），防止对同一任务无限续问；0 表示不限制" default:"3"`
-}
-
-// taskConfig 后台任务（handoff / 后台 bash / 后台子代理）的资源与恢复配置。
-type taskConfig struct {
-	RetentionDays int `cfg:"retention_days" label:"任务记录保留(天)" group:"AI 对话 · 回合与任务" help:"已完成任务的记录保留天数，过期清理；0 表示不清理" default:"7"`
-}
-
-// goalConfig 长任务目标（跨回合自动续跑）配置。
-type goalConfig struct {
-	Enable    bool `cfg:"enable" label:"启用目标续跑" group:"AI 对话 · 回合与任务" help:"允许 AI 建立跨回合持续推进的目标，由运行时在会话空闲时自动续跑（每轮结束时由系统注入继续指令）；默认开启" default:"true"`
-	MaxRounds int  `cfg:"max_rounds" label:"目标最大轮数" group:"AI 对话 · 回合与任务" help:"单个目标最多自动续跑的轮数，达到后自动标记 blocked 并等待人工处理；范围 1~500" default:"64"`
 }
 
 type aiChatConfig struct {
@@ -398,16 +385,8 @@ type aiChatConfig struct {
 	// ToolResult 工具结果长度治理（超长结果落盘 + read_tool_output 读回）
 	ToolResult toolResultConfig `cfg:"plugin.ai_chat_bot.tool_result"`
 
-	// Turn 回合时间预算与循环保护（替代 bot.msg_event_timeout_sec 对 AI 的约束）
-	Turn turnConfig `cfg:"plugin.ai_chat_bot.turn"`
-	// LLM 单次请求保护（请求超时 + 流式空闲超时）
-	LLMGuard llmGuardConfig `cfg:"plugin.ai_chat_bot.llm"`
 	// Subagent 子代理生命周期与资源边界
 	Subagent subagentConfig `cfg:"plugin.ai_chat_bot.subagent"`
-	// Task 后台任务记录保留策略
-	Task taskConfig `cfg:"plugin.ai_chat_bot.task"`
-	// Goal 长任务跨回合续跑
-	Goal goalConfig `cfg:"plugin.ai_chat_bot.goal"`
 }
 
 // ConfigSchema 实现 plugin.ConfigSchemaProvider：返回配置结构体指针，

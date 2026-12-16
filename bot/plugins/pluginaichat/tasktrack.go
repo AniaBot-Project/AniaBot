@@ -128,35 +128,6 @@ func truncateTaskTitle(s string) string {
 	return string(r[:maxRunes]) + "…"
 }
 
-// startTaskJanitor 启动任务记录清理器：按 task.retention_days 删除过期已结束
-// 任务（每 6 小时一次，随插件生命周期退出）。
-func (p *AIChatPlugin) startTaskJanitor() {
-	if p.taskStore == nil || p.cfg.Task.RetentionDays <= 0 || p.runCtx == nil {
-		return
-	}
-	retention := time.Duration(p.cfg.Task.RetentionDays) * 24 * time.Hour
-	go func() {
-		ticker := time.NewTicker(6 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-p.runCtx.Done():
-				return
-			case <-ticker.C:
-				cutoff := time.Now().Add(-retention).Unix()
-				ctx, cancel := p.taskDB()
-				n, err := p.taskStore.DeleteFinishedBefore(ctx, cutoff)
-				cancel()
-				if err != nil {
-					p.Logger.Warn("清理过期任务记录失败", "error", err.Error())
-				} else if n > 0 {
-					p.Logger.Info("已清理过期任务记录", "count", n)
-				}
-			}
-		}
-	}()
-}
-
 // handleResumeCommand 处理 /resume <任务ID>：把进程中断的任务恢复为一个新的
 // AI 回合（任务目标作为续接提示入队）。仅允许恢复本会话、且状态为 interrupted
 // 的子代理/交接任务；恢复过程保留原任务记录，由新回合继续推进。

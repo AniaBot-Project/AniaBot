@@ -43,8 +43,6 @@ func newGoalTestPlugin(t *testing.T) *AIChatPlugin {
 	p := &AIChatPlugin{Meta: plugin.Meta{Name: "AI对话插件"}, goalStore: store}
 	p.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	p.goalArmed = sync.Map{}
-	p.cfg.Goal.Enable = true
-	p.cfg.Goal.MaxRounds = 5
 	return p
 }
 
@@ -338,8 +336,6 @@ func TestGoalClearSerializedWithDrive(t *testing.T) {
 	p := &AIChatPlugin{Meta: plugin.Meta{Name: "AI对话插件"}, goalStore: store}
 	p.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	p.goalArmed = sync.Map{}
-	p.cfg.Goal.Enable = true
-	p.cfg.Goal.MaxRounds = 5
 
 	id := message.FromUint64(1001)
 	key := sessionKey(id, true)

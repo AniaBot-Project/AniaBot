@@ -329,7 +329,6 @@ func TestContextDeleteClearsGoalAndPlanMode(t *testing.T) {
 
 	store, _ := newGoalTestStore(t)
 	p.goalStore = store
-	p.cfg.Goal.Enable = true
 	ctx := context.Background()
 	if err := store.Upsert(ctx, &agentGoal{
 		SessionKey: key, Objective: "旧目标", Phase: goalPhaseActive, MaxRounds: 5,

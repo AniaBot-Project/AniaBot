@@ -195,7 +195,7 @@ AI 在冷场或有未说完的事时主动开口。与定时任务「到点必�
 
 - 目标按会话隔离，同一会话同一时刻最多一个目标；状态存在 SQL 表 `ania_agent_goal`，需要 SQL 持久化后端
 - AI 通过 `goal_update` 标记 `complete`（附完成证据）/ `blocked`（说明原因）/ `pause` / `resume` / `clear`；`goal_status` 查看状态
-- 默认最多自动续跑 64 轮（配置 `plugin.ai_chat_bot.goal.max_rounds`，AI 建目标时可覆盖，硬上限 500）；达到上限自动标记 blocked（`round-limit`）并通知会话
+- 默认最多自动续跑 64 轮（无配置项；AI 建目标时可传 `max_rounds` 覆盖，硬上限 500）；达到上限自动标记 blocked（`round-limit`）并通知会话
 - 用户可用 `/goal` 查看状态、`/goal pause` 暂停、`/goal resume` 恢复、`/goal clear` 清除；`/stop` 会暂停目标，避免被自动续跑立刻顶回来
 - **进程重启后目标保持 active 但不会自动续跑**（续跑武装状态只存在进程内，避免升级重启后自动烧 token），需要用户发 `/goal resume` 重新开启
 - 计划模式下 `goal_create` / `goal_update` 被阻断，`goal_status` 放行

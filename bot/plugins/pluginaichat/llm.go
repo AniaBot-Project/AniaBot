@@ -365,13 +365,9 @@ func (p *AIChatPlugin) llmClientOptionsWith(vars headerVars, provider func() map
 		opts = append(opts, aichat.WithFallback(p.cfg.Fallback.BaseURL, p.cfg.Fallback.APIKey, p.cfg.Fallback.Model, p.cfg.Fallback.APIFormat))
 	}
 	// 单次 LLM 请求保护（替代原「回合 5 分钟硬超时」作为上游挂死的兜底）：
-	// 请求总超时 + 流式空闲超时；0 表示不限制。
-	if p.cfg.LLMGuard.RequestTimeoutSec > 0 {
-		opts = append(opts, aichat.WithRequestTimeout(secondsDuration(p.cfg.LLMGuard.RequestTimeoutSec)))
-	}
-	if p.cfg.LLMGuard.StreamIdleTimeoutSec > 0 {
-		opts = append(opts, aichat.WithStreamIdleTimeout(secondsDuration(p.cfg.LLMGuard.StreamIdleTimeoutSec)))
-	}
+	// 请求总超时 + 流式空闲超时（固定内置值，见 config.go）。
+	opts = append(opts, aichat.WithRequestTimeout(secondsDuration(llmRequestTimeoutSec)))
+	opts = append(opts, aichat.WithStreamIdleTimeout(secondsDuration(llmStreamIdleTimeoutSec)))
 	return opts
 }
 
@@ -462,7 +458,7 @@ func (p *AIChatPlugin) getChat(b bot.Bot, id message.QID, isGroup bool, prompt s
 			sessionExecutor.RegisterSession(tool)
 		}
 		// 注册长任务目标工具（仅主会话；跨回合续跑由运行器驱动）
-		if p.goalStore != nil && p.cfg.Goal.Enable {
+		if p.goalStore != nil {
 			for _, tool := range newGoalTools(p, id, isGroup) {
 				sessionExecutor.RegisterSession(tool)
 			}

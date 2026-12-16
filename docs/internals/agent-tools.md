@@ -63,7 +63,7 @@ type SessionToolExecutor struct { // 会话层：每个会话独立
 | `CreateToolsWithMCP()` | 追加 MCP 工具（`mcpLazyLoad` 决定发现/加载模式或全量注册） |
 | `CreateToolsWithSkill()` | 追加 `skill_read` / `skill_reload` 工具与 SkillManager（同时加载内置技能） |
 
-另由 aichat 插件在会话层注册：`config_get`/`config_set`（配置中心读写，敏感字段掩码、仅注册键可写、重启生效——重启由管理员发送 `/reboot` 命令执行，AI 只负责引导）、`config_file_get`/`config_file_set`（扩展配置读写：`files.mcp_json`/`files.prompt_json`/`files.hooks_json`/`files.commands_json`，只校验 JSON 语法，hooks/commands/prompt 保存后数秒热生效、mcp 重启生效）、`mcp_list`/`mcp_add`/`mcp_remove`/`mcp_reconnect`（MCP 服务器自管理，写 `files.mcp_json` 持久化 + 运行时热注册/注销）、会话绑定的 clock/memory/knowledge/team/subagent 工具（`subagent_run/list/followup/send/cancel`），以及主会话的 `send_message`（执行中主动发消息：发送走 `SendText` 语义，`|||` 拆分多条、群聊 @ 发起人、合并转发等与普通回复一致；不做条数限制，靠工具描述约束发送时机——只同步关键节点、不逐步汇报、不能代替最终回复）、`task_handoff`（后台交接）、`goal_create/update/status`（SQL + `goal.enable`）、`workflow_run`（`subagent.enable`）、`team_task_create/list/claim/complete`（任务存储可用）。其中配置修改类工具（`config_set`/`config_file_set`）执行前恒需管理员审批（与审批开关无关，请求者本人不能批准）。
+另由 aichat 插件在会话层注册：`config_get`/`config_set`（配置中心读写，敏感字段掩码、仅注册键可写、重启生效——重启由管理员发送 `/reboot` 命令执行，AI 只负责引导）、`config_file_get`/`config_file_set`（扩展配置读写：`files.mcp_json`/`files.prompt_json`/`files.hooks_json`/`files.commands_json`，只校验 JSON 语法，hooks/commands/prompt 保存后数秒热生效、mcp 重启生效）、`mcp_list`/`mcp_add`/`mcp_remove`/`mcp_reconnect`（MCP 服务器自管理，写 `files.mcp_json` 持久化 + 运行时热注册/注销）、会话绑定的 clock/memory/knowledge/team/subagent 工具（`subagent_run/list/followup/send/cancel`），以及主会话的 `send_message`（执行中主动发消息：发送走 `SendText` 语义，`|||` 拆分多条、群聊 @ 发起人、合并转发等与普通回复一致；不做条数限制，靠工具描述约束发送时机——只同步关键节点、不逐步汇报、不能代替最终回复）、`task_handoff`（后台交接）、`goal_create/update/status`（SQL 可用时）、`workflow_run`（`subagent.enable`）、`team_task_create/list/claim/complete`（任务存储可用）。其中配置修改类工具（`config_set`/`config_file_set`）执行前恒需管理员审批（与审批开关无关，请求者本人不能批准）。
 
 ### 回调桥（CallBackFuncs）
 
@@ -191,11 +191,11 @@ flowchart TB
 AI 消息入口不再在框架事件 goroutine 里跑完整个回合（`runner.go`）：`OnGroupMsg`/`OnFriendMsg` 只做去重、自过滤、命令与 mention 门，然后把消息入队并立即返回；后台 goroutine 按会话串行接管队列。
 
 - **入口零阻塞**：`submitTurn` 入队后 `b.Go("runner:<session>")` 唤醒运行器；同一会话同一时刻只有一个回合（会话锁），跨会话并发受 `rate_limit`（默认 4）槽位限制。长回合不再占用框架事件 worker，也不受 `bot.msg_event_timeout_sec` 约束。
-- **回合上下文**：`context.WithoutCancel(parent)` 保留 Value（追踪、图片注册表）但丢弃框架 deadline；关联插件生命周期 `p.runCtx`（`OnUnload` 取消）；`turn.hard_timeout_sec`（默认 14400s，0=不限）叠加硬截止。
+- **回合上下文**：`context.WithoutCancel(parent)` 保留 Value（追踪、图片注册表）但丢弃框架 deadline；关联插件生命周期 `p.runCtx`（`OnUnload` 取消）；内置 14400s 硬截止叠加。
 - **排空循环**：每批处理完继续 drain 队列；批次执行期间到达的消息由工具循环在每次 LLM 请求前经 `ChatOptions.Steer` 注入当前对话（见下节），没来得及注入的剩余消息由运行器作为下一批处理。出错/取消时该批用户消息之外的行为由错误处理决定（`/stop` 是显式停止，会清空该会话排队队列）。一个回合**正常结束**后运行器调用 `maybeDriveGoal` 尝试推进当前会话的长任务目标（无排队消息、无运行中子代理、目标 active 且已武装时才开下一轮）。
 - **任务注册表**（`taskstore.go` + `tasktrack.go` + `teamlog.go`）：后台工作（异步子代理、交接、工作流、追问、团队任务板、团队运行/成员）各写一行 `ania_agent_task`（`id` 形如 `t-<36进制纳秒>-<4位hex>`，含 `session_key/parent_id/kind/status/title/prompt/result/error/stop_reason/tokens/meta/时间戳`），kind 取值 `subagent|handoff|workflow|followup|team_task|team_run|team_member`（`turn` 仅为旧库遗留类型，新回合不再写入），状态机 `queued → running → completed|failed|timeout|cancelled|interrupted`，停止原因 `completed|aborted|max_tokens|error|watchdog|timeout|user_stop`。普通回合的完整过程由 Query 日志记录，避免两套表重复；`/tasks` 的「最近回合」来自进程内 `recentTurnLog`（每会话 5 条，重启即清空）。任务表写入走 3 秒独立 ctx，DB 卡住不影响回合；建表失败降级为不持久化（不阻断启动）。同一条启动路径还建 `ania_agent_goal`（长任务目标表，`session_key` 主键），建表失败时目标功能同样自动降级。
 - **重启恢复**：启动时 `MarkInterrupted` 把残留的 `queued/running/waiting` 标记为 `interrupted`；默认不自动续跑，用户发 `/resume <任务ID>` 把本会话的 `interrupted` 子代理/交接任务重新入队（任务目标作为系统来源消息），由主 AI 带着会话历史继续。
-- **清理**：按 `task.retention_days`（默认 7 天）每 6 小时删除已结束且过期的任务记录。
+- **清理**：任务记录不自动清理，已结束记录由面板「后台任务」页签手动清除。
 - **用户命令**：`/tasks`（本会话运行中后台任务 + 最近后台任务 + 最近回合，含状态/耗时/类型/停止原因/token）、`/stop`（取消当前回合并清空本会话排队、暂停自动续跑目标）、`/stop <任务ID 或名字>`（只取消指定后台任务：子代理、团队成员 ID 只取消该成员，团队运行 ID 取消整队）、`/resume <任务ID>`、`/goal [status|pause|resume|clear]`。
 - **面板**：`taskpanel.go` 实现 `adminpanel.TaskSource` / `TaskDetailSource` / `TaskAdminSource` / `GoalSource`：`AgentTasks` 展示最近后台任务的**轻量行**（`GET /api/agent-tasks`，默认 100 条、上限 500；只含 ID / 会话 / 父任务 / 类型 / 状态 / 标题 / 停止原因 / token / 时间与 `has_error`，不含 `prompt` / `result` / `error` / `meta`），`AgentTaskDetail` 在点击任务行时按 ID 返回完整详情（`GET /api/agent-tasks/{id}`，不存在或已过保留期返回 404）；任务指令、结果与 `meta.tool_calls` 可达数 MB，因此不随列表下发。`AgentGoals` 返回 active 目标（`GET /api/agent-goals`），对应面板「AI 运行记录 → 后台任务」页签；`AgentTasksExport` / `AgentTasksClear` 支撑 `GET /api/agent-tasks/export`（按状态/类型/关键词导出全部命中记录，含完整大字段）与 `DELETE /api/agent-tasks`（只清除已结束行，运行中/排队中保留），对应页面右上角的导出/清除按钮。`AgentTasks` 的 SQL 用 `kind <> 'turn'` 排除升级前的历史回合行（普通回合的完整过程在 Query 日志），并支持 `?task=` 深链定位（按 ID 直接取详情，不要求任务在最近列表里）。团队运行（`team_run` 父记录）、团队成员（`team_member` 子记录）、追问（`followup` 子记录）与异步子代理的详情里可直接看到任务指令、成员产出摘要与工具调用步骤（`meta.tool_calls`；参数/结果完整保存、不截断，与 Query 日志同口径，明细也不限条数）；详情弹窗把 `parent_id` 与子行解析成可点击的追问/任务链；工具步骤在执行中即按约 3 秒节流增量落盘（`taskStore.UpdateProgress` 只改 `meta`/`updated_at`，`finished_at = 0` 保证迟到的进度写不会覆盖终态），面板轮询即可看到进度（已打开的详情按同一轮询刷新，任务收尾后不再重复请求），收尾时再写全量。任务行点击弹出详情窗（与 Query 日志一致，避免就地展开占高度），Query 日志详情里的 `task_id` 可跳回本页。
 
@@ -244,15 +244,15 @@ clock 任务里注册的是**异步**子代理变体（`clocksubagent.go`）：�
 ## 后台交接（task_handoff）与看门狗
 
 - **`task_handoff`**（主会话、`subagent.enable=true` 时注册）：模型把「已完成摘要 `summary` + 剩余工作 `remaining` + 验收标准 `acceptance`」交给后台子代理继续，当前回合立即结束。工具内部把三段拼成自包含的后台任务提示词，复用异步子代理通道（kind=`handoff`），完成后结果照常回到会话。主会话的软截止提醒会明确引导模型调用它，把「超时」变成「换一个地方继续做」；没有该工具的会话由插件层换成通用收尾措辞。
-- **委派提醒**：同一回合工具轮数达到 `turn.progress_reminder_after`（6）时注入一次「考虑用 `subagent_run` 拆出独立部分」提醒。只有注册了 `subagent_run` 的会话（主会话、定时任务）使用点名工具的文案，子代理自身、主动互动与面板试聊改用不带工具名的通用提醒，避免诱导模型调用本次没有注册的工具。
-- **重复/无进展看门狗**（`bot/component/aichat/toolwatchdog.go`）：同一轮工具调用的签名 = 排序后的 `name+args`；签名连续不变时按 `turn.repeat_tool_warn`（`3,5,8`）各注入一次换方案提醒，达到 `turn.no_progress_limit`（12）时返回 `aichat.WatchdogAbortError` 终止工具循环（`0` 只提醒）；提醒以 user 角色追加并随本轮返回进入历史，后续回合模型仍能看到。
+- **委派提醒**：同一回合工具轮数达到 6 时注入一次「考虑用 `subagent_run` 拆出独立部分」提醒。只有注册了 `subagent_run` 的会话（主会话、定时任务）使用点名工具的文案，子代理自身、主动互动与面板试聊改用不带工具名的通用提醒，避免诱导模型调用本次没有注册的工具。
+- **重复/无进展看门狗**（`bot/component/aichat/toolwatchdog.go`）：同一轮工具调用的签名 = 排序后的 `name+args`；签名连续不变时按 3/5/8 次各注入一次换方案提醒，达到 12 次时返回 `aichat.WatchdogAbortError` 终止工具循环；提醒以 user 角色追加并随本轮返回进入历史，后续回合模型仍能看到。
 - **单请求内上下文保护**：每步 LLM 返回的 prompt token 超过窗口 85% 时，把较旧的大工具结果裁剪为「标记 + 原始长度 + 头尾片段」（保留最近 6 条消息与 tool_call 配对），窗口级压缩仍由回合开始时的 `messageWindow` 负责。
 
 ## 长任务目标（goal）
 
 `goaltool.go` / `goalstore.go` 把「多轮继续」从用户/模型行为变成**运行时驱动**：AI 用 `goal_create(objective, max_rounds?)` 登记一个跨回合目标，之后由运行器在每个回合正常结束后按需开启下一轮。
 
-- **持久化**：每个会话同一时刻最多一个目标，存 SQL 表 `ania_agent_goal`（`session_key` 主键，`objective/phase/rounds_started/max_rounds/blocked_code/blocked_message`）；工具只在 `goal.enable=true` 且 SQL 可用时注册，建表失败则目标功能降级关闭。
+- **持久化**：每个会话同一时刻最多一个目标，存 SQL 表 `ania_agent_goal`（`session_key` 主键，`objective/phase/rounds_started/max_rounds/blocked_code/blocked_message`）；工具在 SQL 可用时注册，建表失败则目标功能降级关闭。
 - **状态机**：`active` / `paused` / `blocked` / `complete`。`goal_update` 支持 `complete`（可附 `evidence`）、`blocked`（必须给 `reason`）、`pause`、`resume`、`clear`；`blocked` 语义相对 DSH 简化——不要求「同一阻塞条件连续 N 轮」，给原因即停。轮数用尽后 `resume` 会被拒绝。
 - **续跑驱动**：进程内 `goalArmed` 标记（`goal_create` 或 `/goal resume` 置位）；回合正常结束 → `maybeDriveGoal` 检查「已武装、无排队消息、无运行中子代理、phase=active」→ `rounds_started+1`、写库、把 `<goal_round>第 N/M 轮…</goal_round>` 合成消息入队并启动运行器。达到 `max_rounds` 时自动转 `blocked(round-limit)` 并通知会话。
 - **重启语义**：`goalArmed` **不持久化**，进程重启后目标仍 active 但不再自动续跑，需用户 `/goal resume`（与 DSH disarm 一致，避免升级重启后自动烧 token）。

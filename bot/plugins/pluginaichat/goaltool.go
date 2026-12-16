@@ -66,7 +66,7 @@ const goalUpdateDesc = "更新当前会话目标的状态：complete=目标已�
 
 type goalCreateParams struct {
 	Objective string `json:"objective" desc:"完整目标：要把什么做到什么程度、验收标准是什么（后续每轮自动续跑都会看到它）"`
-	MaxRounds int    `json:"max_rounds,omitempty" desc:"最多自动续跑轮数（1~500），不填用插件配置 goal.max_rounds（默认 64）"`
+	MaxRounds int    `json:"max_rounds,omitempty" desc:"最多自动续跑轮数（1~500），不填用默认值 64"`
 }
 
 type goalCreateTool struct {
@@ -83,9 +83,6 @@ func (t *goalCreateTool) Execute(ctx context.Context, params any, callbacks llmt
 	if t.plugin.goalStore == nil {
 		return "目标持久化未启用（缺少 SQL 存储），无法建立目标", nil
 	}
-	if !t.plugin.cfg.Goal.Enable {
-		return "目标续跑功能已在配置中关闭（plugin.ai_chat_bot.goal.enable=false）", nil
-	}
 	key := t.sessionKey()
 	// 目标的「查重 + 写入」必须在 goalMu 内完成：/goal clear 或 /goal resume 可能
 	// 在框架事件协程并发执行，否则会出现重复建立目标或写入被清除打断的中间态。
@@ -97,9 +94,6 @@ func (t *goalCreateTool) Execute(ctx context.Context, params any, callbacks llmt
 		return fmt.Sprintf("当前会话已有进行中的目标（状态 %s），请先完成/清除它再建立新目标：%s", cur.Phase, cur.Objective), nil
 	}
 	maxRounds := p.MaxRounds
-	if maxRounds <= 0 {
-		maxRounds = t.plugin.cfg.Goal.MaxRounds
-	}
 	if maxRounds <= 0 {
 		maxRounds = goalDefaultMaxRounds
 	}
@@ -402,10 +396,10 @@ func goalRoundMessage(g *agentGoal) string {
 }
 
 // maybeDriveGoal 回合正常结束后的续跑驱动：满足条件时把下一轮 <goal_round>
-// 入队并启动运行器。以下情况不续跑：功能关闭/未武装/有排队消息/有运行中的
+// 入队并启动运行器。以下情况不续跑：未武装/有排队消息/有运行中的
 // 子代理（等它们收敛）/目标非 active/轮数用尽。
 func (p *AIChatPlugin) maybeDriveGoal(b bot.Bot, id message.QID, isGroup bool) {
-	if p.goalStore == nil || !p.cfg.Goal.Enable {
+	if p.goalStore == nil {
 		return
 	}
 	key := sessionKey(id, isGroup)
@@ -482,7 +476,7 @@ func (p *AIChatPlugin) advanceGoalRound(key string) (*agentGoal, string) {
 // pauseGoalOnStop 用户 /stop 停止会话时暂停目标自动续跑（与 DSH 语义一致：
 // 用户显式停止不应被自动续跑立刻顶回来）。
 func (p *AIChatPlugin) pauseGoalOnStop(id message.QID, isGroup bool) {
-	if p.goalStore == nil || !p.cfg.Goal.Enable {
+	if p.goalStore == nil {
 		return
 	}
 	key := sessionKey(id, isGroup)

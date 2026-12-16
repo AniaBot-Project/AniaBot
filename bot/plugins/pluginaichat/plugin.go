@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -917,9 +915,9 @@ func (p *AIChatPlugin) buildSubagentChatOptions() aichat.ChatOptions {
 // 仍然会提醒「轮数很多 / 该收尾了」，只是不提具体工具名。
 func (p *AIChatPlugin) watchdogOptions(withSoftDeadline, canDelegate, canHandoff bool) aichat.WatchdogOptions {
 	wo := aichat.WatchdogOptions{
-		ProgressReminderAfter: p.cfg.Turn.ProgressReminderAfter,
-		RepeatWarnThresholds:  parseRepeatToolWarn(p.cfg.Turn.RepeatToolWarn),
-		NoProgressLimit:       p.cfg.Turn.NoProgressLimit,
+		ProgressReminderAfter: turnProgressReminderAfter,
+		RepeatWarnThresholds:  turnRepeatToolWarnThresholds,
+		NoProgressLimit:       turnNoProgressLimit,
 	}
 	if !canDelegate {
 		wo.ProgressReminder = progressReminderGeneric
@@ -931,24 +929,6 @@ func (p *AIChatPlugin) watchdogOptions(withSoftDeadline, canDelegate, canHandoff
 		wo.SoftDeadline = time.Now().Add(p.turnSoftTimeout)
 	}
 	return wo
-}
-
-// parseRepeatToolWarn 解析 "3,5,8" 形式的重复调用提醒阈值；非法项跳过。
-func parseRepeatToolWarn(raw string) []int {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]int, 0, len(parts))
-	for _, part := range parts {
-		n, err := strconv.Atoi(strings.TrimSpace(part))
-		if err != nil || n <= 0 {
-			continue
-		}
-		out = append(out, n)
-	}
-	sort.Ints(out)
-	return out
 }
 
 func (p *AIChatPlugin) buildOCRChatOptions() aichat.ChatOptions {
@@ -979,9 +959,9 @@ func (p *AIChatPlugin) Start(ctx context.Context, cfg *viper.Viper) error {
 	}
 	p.rateCh = make(chan struct{}, rateLimit)
 
-	// 回合预算：软截止只提醒、硬截止才取消；0 表示关闭/不限制（见 turnConfig）
-	p.turnSoftTimeout = secondsDuration(p.cfg.Turn.SoftTimeoutSec)
-	p.turnHardTimeout = secondsDuration(p.cfg.Turn.HardTimeoutSec)
+	// 回合预算：软截止只提醒、硬截止才取消（固定内置值，见 config.go）
+	p.turnSoftTimeout = secondsDuration(turnSoftTimeoutSec)
+	p.turnHardTimeout = secondsDuration(turnHardTimeoutSec)
 	// 插件生命周期上下文：后台运行器与异步子代理继承，OnUnload 统一取消
 	p.runCtx, p.runCancel = context.WithCancel(context.Background())
 	// 后台子代理全局并发池（与对话回合的 rateCh 分开计算）
@@ -1346,7 +1326,7 @@ func (p *AIChatPlugin) Start(ctx context.Context, cfg *viper.Viper) error {
 	// 长任务目标（跨回合续跑）：需要 SQL 持久层；建表失败降级为功能不可用。
 	// 注意：启动时不自动武装任何目标（goalArmed 为空）——进程重启后目标保持
 	// active 但不会自动续跑，需用户 /goal resume。
-	if p.historyDB != nil && p.cfg.Goal.Enable {
+	if p.historyDB != nil {
 		goalTableCtx, goalTableCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		store := newGoalStore(p.historyDB, p.Logger.WithGroup("goal"))
 		err := store.EnsureTables(goalTableCtx)
@@ -1379,9 +1359,6 @@ func (p *AIChatPlugin) Start(ctx context.Context, cfg *viper.Viper) error {
 	// 已完成后台工作清理器：按 subagent.finished_ttl_min 清理追问窗口过期条目，
 	// 避免已结束的子代理/团队成员结果长期占用内存
 	p.startAsyncSubagentJanitor()
-
-	// 任务记录清理器：按 task.retention_days 删除过期已结束任务
-	p.startTaskJanitor()
 
 	// 面板「试聊室」：把聊天搬到 Web 控制面板上做对话测试——复用完整对话管线
 	// （提示词/记忆/知识库/工具/上下文压缩），回复只回显面板、不向任何平台发送

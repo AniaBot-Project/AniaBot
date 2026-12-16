@@ -197,38 +197,12 @@ func TestHandleStopByIDCancelsSubagent(t *testing.T) {
 	}
 }
 
-// ---- 看门狗配置解析 ----
+// ---- 看门狗配置 ----
 
-func TestParseRepeatToolWarn(t *testing.T) {
-	cases := []struct {
-		raw  string
-		want []int
-	}{
-		{"3,5,8", []int{3, 5, 8}},
-		{" 8, 3 ,x,0,-1,5 ", []int{3, 5, 8}},
-		{"", nil},
-		{"x", nil},
-	}
-	for _, c := range cases {
-		got := parseRepeatToolWarn(c.raw)
-		if len(got) != len(c.want) {
-			t.Fatalf("%q: got %v, want %v", c.raw, got, c.want)
-		}
-		for i := range got {
-			if got[i] != c.want[i] {
-				t.Fatalf("%q: got %v, want %v", c.raw, got, c.want)
-			}
-		}
-	}
-}
-
-// TestWatchdogOptionsFromConfig 配置映射：软截止只在主回合/后台会话注入，子代理
-// 不注入；提醒措辞按会话是否注册了 subagent_run / task_handoff 切换。
+// TestWatchdogOptionsFromConfig 看门狗默认参数映射：软截止只在主回合/后台会话
+// 注入，子代理不注入；提醒措辞按会话是否注册了 subagent_run / task_handoff 切换。
 func TestWatchdogOptionsFromConfig(t *testing.T) {
 	p := &AIChatPlugin{}
-	p.cfg.Turn.ProgressReminderAfter = 6
-	p.cfg.Turn.RepeatToolWarn = "3,5,8"
-	p.cfg.Turn.NoProgressLimit = 12
 	p.turnSoftTimeout = 10 * time.Minute
 
 	// 主会话启用子代理：subagent_run / task_handoff 都在，沿用点名工具的默认文案

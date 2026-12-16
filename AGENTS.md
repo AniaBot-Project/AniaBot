@@ -432,12 +432,12 @@ registry and goal continuation, and owns all session-scoped tool registration.
 - Custom request headers (`plugin.ai_chat_bot.headers`) apply to every LLM request (main/sub/
   clock/compressor/OCR/fallback) and support session placeholders `${session}` (unique per
   conversation, renewed on new conversation), `${session_id}`, `${session_type}`.
-- Request-level guards (`llm.*`): every LLM HTTP request (streaming included) gets
-  `request_timeout_sec` (default 600, per attempt — retries/fallback get a fresh budget) and a
-  stream-idle watchdog `stream_idle_timeout_sec` (default 120, reset by any upstream chunk;
-  anthropic's internally-streamed generate path also applies it). Both surface as
+- Request-level guards (`llm.*` were removed from config and fixed in code): every LLM HTTP
+  request (streaming included) gets a 600s per-attempt timeout (retries/fallback get a fresh
+  budget) and a 120s stream-idle watchdog (reset by any upstream chunk; anthropic's internally-
+  streamed generate path also applies it). Both surface as
   `context.DeadlineExceeded`-wrapped errors and therefore go through the normal retry/fallback
-  path. They replace the old "5-minute turn hard kill" as the upstream-hang backstop; 0 disables.
+  path. They replace the old "5-minute turn hard kill" as the upstream-hang backstop.
 - Context window: `messageWindow` is token-budget based, not turn based — when the last prompt
   token count exceeds 80% of `max_context_tokens` it compresses earlier history via the
   compressor model. `ToolOrchestrator` runs LLM → tool → result loops with **no turn cap by
@@ -446,11 +446,10 @@ registry and goal continuation, and owns all session-scoped tool registration.
   also guards the window: when a step's prompt tokens exceed 85% of the window, older large
   tool results are trimmed to a head/tail summary (keeping tool_call pairing; most recent 6
   messages untouched) so a long tool loop cannot overflow mid-turn.
-- Tool-loop watchdog (`turn.*`, carried in `aichat.WatchdogOptions`, zero = all off): repeated
-  identical tool call (same name+args set) triggers reminders at `repeat_tool_warn` thresholds
-  (default `3,5,8`), aborts with `aichat.WatchdogAbortError` at `no_progress_limit` (default 12,
-  0 = remind only); `progress_reminder_after` (default 6) injects one delegation reminder;
-  `soft_timeout_sec` (default 600) injects one "wrap up / hand off" reminder without cancelling.
+- Tool-loop watchdog (fixed built-in values, carried in `aichat.WatchdogOptions`): repeated
+  identical tool call (same name+args set) triggers reminders at thresholds `3,5,8`, aborts
+  with `aichat.WatchdogAbortError` at 12, injects one delegation reminder after 6 tool rounds,
+  and injects one "wrap up / hand off" reminder after a 600s soft deadline without cancelling.
   The default texts name `subagent_run` / `task_handoff`; the plugin passes generic texts
   (`WatchdogOptions.ProgressReminder` / `SoftDeadlineReminder`) for sessions that don't register
   those tools (subagent, proactive, panel chat), so the model is never told to call a tool it
@@ -600,9 +599,10 @@ up in a snapshot. Tests: `contextpanel_test.go`, `adminpanel/contexts_test.go`.
 - **Goal continuation** (`goaltool.go`, `goalstore.go`, `goal_test.go`): cross-turn long
   objectives. Tools `goal_create(objective, max_rounds?)` / `goal_update(action=
   complete|blocked|pause|resume|clear, reason?, evidence?)` / `goal_status`, registered on main
-  sessions only when a SQL backend is available and `goal.enable=true`. One goal per session in
+  sessions whenever a SQL backend is available (`goal.enable` was removed; goal continuation is
+  always enabled with SQL). One goal per session in
   `ania_agent_goal` (`session_key` PK, objective/phase/rounds_started/max_rounds/blocked_*);
-  `max_rounds` defaults to `goal.max_rounds` (64, hard cap 500). After every normally finished
+  `max_rounds` defaults to 64 (hard cap 500). After every normally finished
   turn the runner calls `maybeDriveGoal`: if the goal is `active` and armed in-process
   (`goalArmed`, set by `goal_create` or `/goal resume`), and the session has no queued messages
   and no running subagents, it increments `rounds_started` and enqueues a synthetic
@@ -667,7 +667,7 @@ up in a snapshot. Tests: `contextpanel_test.go`, `adminpanel/contexts_test.go`.
   and starts a `b.Go` runner per session. The runner tries the session lock (one turn at a time
   per session; cross-session concurrency is bounded by `rate_limit`, default 4), creates the
   turn context with `context.WithoutCancel` + a lifecycle link to `p.runCtx` + an optional hard
-  deadline (`turn.hard_timeout_sec`, default 14400 = 4h; 0 = no limit), drains queued batches in a
+  deadline (fixed 14400 = 4h hard timeout), drains queued batches in a
   loop (messages arriving mid-batch are injected by the tool loop before each LLM request — see
   `interject.go` — and leftovers become the next batch) and, after a normally completed turn,
   triggers goal continuation (`maybeDriveGoal`). If the global rate-limit slots are full and the
@@ -685,7 +685,8 @@ up in a snapshot. Tests: `contextpanel_test.go`, `adminpanel/contexts_test.go`.
   marks leftovers `interrupted`; `/tasks` shows running subagents + the most recent persisted
   background rows + the last few turns from an in-process ring (`recentTurns`, lost on restart);
   `/resume <id>` re-queues an interrupted subagent/handoff task as a synthetic message (this
-  session only); a janitor deletes finished rows past `task.retention_days` (default 7, every 6h).
+  session only); task records are not auto-cleaned (`task.retention_days` was removed), finished rows
+  are cleared from the panel.
   The panel 后台任务 tab exports the full rows as JSON and clears finished rows (running/queued
   rows are never deleted); task `prompt`/`result`/`error` and `meta.tool_calls` are stored
   untruncated, the same policy as the Query log.
@@ -839,7 +840,8 @@ Registration hierarchy:
    sync milestones only, never replace the final reply — and it keeps working afterwards),
    `subagent_run/list/followup/send/cancel`, `task_handoff`, `team_run/create/list/delete` (the
    subagent tools and handoff only when `subagent.enable=true`; `team_run` is async and exposes
-   member IDs for steering/follow-up), `goal_create/update/status` (SQL + `goal.enable`),
+   member IDs for steering/follow-up), `goal_create/update/status` (when SQL storage is
+   available),
    `workflow_run` (`subagent.enable`), and `team_task_create/list/claim/complete` (task store
    available); clock sessions get `skip_output` plus their own async `subagent_*` set;
    chat-console sessions register only the shared scoped tools. Each session

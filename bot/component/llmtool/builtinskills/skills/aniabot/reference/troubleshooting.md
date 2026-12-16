@@ -40,9 +40,9 @@
 1. **配置缺失**：控制台日志里搜 `AI 对话未配置`。缺少 `plugin.ai_chat_bot.base_url` / `model` / `api_key` 任一项时 AI 插件会降载（消息直接跳过，不报错刷屏）。补齐后重启。
 2. **没触发**：群聊必须 **@机器人**；私聊直接说即可。还可能被请求拦截插件挡住：`plugin.interceptor.enable` / `mode` / `groups` / `friends` / `group_users` / `platforms`（未勾选的平台直接拦截）。
 3. **在忙或排队**：提示「当前请求太多啦，请稍后再试~」是 `rate_limit` 并发上限（默认 4）且该会话排队消息被清空；「排队消息太多啦」是排队队列满。等前一条结束或调大 `rate_limit`（后台子代理有独立并发池，不占这个名额）。
-4. **运行很久 / 被停止**：AI 回合不再受 `bot.msg_event_timeout_sec` 限制。软截止（`turn.soft_timeout_sec`，默认 600 秒）只会提醒模型收尾/转后台，不会中断；硬截止（`turn.hard_timeout_sec`，默认 4 小时）才会取消并提示「已超过最长运行时间」；「任务因重复执行相同工具调用被终止」是看门狗（`turn.repeat_tool_warn` / `turn.no_progress_limit`）。单次请求挂起看 `llm.request_timeout_sec` / `llm.stream_idle_timeout_sec`（超时按可重试错误处理，会重试/切备用模型）。
+4. **运行很久 / 被停止**：AI 回合不受 `bot.msg_event_timeout_sec` 限制。回合保护为内置固定值：软截止（600 秒）只会提醒模型收尾/转后台，不会中断；硬截止（4 小时）才会取消并提示「已超过最长运行时间」；工具轮数达到 6 提醒委派，重复调用达到 3/5/8 次提醒，「任务因重复执行相同工具调用被终止」是看门狗（重复 12 次终止）。单次请求挂起看内置的 600 秒请求总超时 / 120 秒流式空闲超时（超时按可重试错误处理，会重试/切备用模型）。
 5. **任务想继续 / 想停后台任务**：`/tasks` 看本会话运行中子代理、最近后台任务与最近回合；`/resume <任务ID>` 恢复进程重启前被中断（interrupted）的子代理/交接任务（仅本会话）；`/stop` 取消当前回合并清空排队（同时暂停自动续跑目标），`/stop <任务ID 或名字>` 只取消指定后台子代理。
-6. **长任务目标不自动续跑**：先 `/goal` 看状态与「已续跑 N/M 轮」。常见原因——① 进程重启过：续跑武装状态不落库，目标仍是 active 但不会自动继续，用户在当前会话发 `/goal resume` 即可；② 用户之前 `/stop` 过：目标被暂停，`/goal resume` 恢复；③ 达到 `plugin.ai_chat_bot.goal.max_rounds`（默认 64）：状态变 `blocked`、原因 `round-limit`，可 `/goal clear` 后让 AI 重新建目标（或建目标时给更大 `max_rounds`，硬上限 500）；④ 会话一直有排队消息或运行中的子代理：等它们收敛后才会续跑；⑤ `goal.enable=false` 或 SQL 存储不可用（目标工具根本没注册）。
+6. **长任务目标不自动续跑**：先 `/goal` 看状态与「已续跑 N/M 轮」。常见原因——① 进程重启过：续跑武装状态不落库，目标仍是 active 但不会自动继续，用户在当前会话发 `/goal resume` 即可；② 用户之前 `/stop` 过：目标被暂停，`/goal resume` 恢复；③ 达到默认轮数上限 64：状态变 `blocked`、原因 `round-limit`，可 `/goal clear` 后让 AI 重新建目标（或建目标时给更大 `max_rounds`，硬上限 500）；④ 会话一直有排队消息或运行中的子代理：等它们收敛后才会续跑；⑤ SQL 存储不可用（目标工具根本没注册）。
 7. **工作流 / 团队任务板失败**：`workflow_run` 在启动前就会校验 DAG（步骤 1~8、ID 唯一、依赖存在且无环），参数错误会直接返回原因；执行中单步失败时依赖它的步骤标记 `skipped`，其余分支继续，最后回灌汇总。`workflow_run` 需要 `subagent.enable=true`，`team_task_*` 需要 SQL 持久化（任务表建不起来时返回「任务板未启用」）；团队任务在 `blocked_by` 依赖未完成时不能认领，先 `team_task_list` 看依赖状态。
 8. **停止原因怎么读**：「AI 运行记录 → 对话记录」列表（异常结束会标出）与详情里的 `stop_reason`——`completed` 正常完成、`aborted` 中止、`max_tokens` 达到输出上限、`error` 出错、`watchdog` 循环保护终止、`timeout` 超时、`user_stop` 用户 `/stop`；后台任务表里的状态另有 `cancelled`（取消）/`interrupted`（进程重启中断，可 `/resume`）。
 9. **停在审批**：AI 调用了需审批的工具（`approval.tools` 里的工具、或 `config_set` / `config_file_set` 恒需管理员审批），会私聊通知管理员回「允许」/「拒绝」，超时（默认 120 秒，`approval.timeout_sec`）自动拒绝。管理员没收到 → 检查 `bot.admin_ids` 是否配了、ID 是否带正确平台前缀。
@@ -72,7 +72,7 @@
 | AI 想改配置但被拒 | `config_tool.enable` 没开，或管理员审批超时/拒绝 |
 | 后台任务 / 子代理相关的任务查不到 | 任务记录需要 SQL 持久化：确认存储后端为 sqlite/mysql 且启动日志没有「创建后台任务表失败」；普通回合不写任务表（到「对话记录」查），也不在后台任务页签展示；`/tasks` 仍可看到内存中运行中的子代理与最近回合 |
 | 工作流 / 任务板用不了 | `workflow_run` 需要 `subagent.enable=true`；团队任务板需要 SQL 持久化（建表失败会提示「任务板未启用」）；工作流参数不合法（步骤数、ID 重复、依赖缺失/成环）会在启动前直接报错 |
-| 长任务目标不续跑 | 进程重启后需 `/goal resume`；`/stop` 会暂停目标；轮数用尽会 `blocked(round-limit)`；`goal.enable=false` 或 SQL 不可用时目标工具不注册 |
+| 长任务目标不续跑 | 进程重启后需 `/goal resume`；`/stop` 会暂停目标；轮数用尽会 `blocked(round-limit)`；SQL 不可用时目标工具不注册 |
 | 进程重启后长任务没了 | 启动时遗留任务会被标记 `interrupted`（不自动续跑）；用户在该会话发 `/resume <任务ID>` 让主 AI 带历史继续（仅子代理/交接任务）；长任务目标发 `/goal resume` 重新武装 |
 
 ## 六、配置改了没反应
