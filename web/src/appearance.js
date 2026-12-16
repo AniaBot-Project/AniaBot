@@ -12,11 +12,12 @@ import { reactive } from 'vue'
 
 const STORAGE_KEY = 'aniabot.appearance.v1'
 
+// 默认外观对应预设主题「海盐月白」：月白纸 · 海盐蓝、网格纹理、主题色浅调侧栏
 export const DEFAULT_APPEARANCE = Object.freeze({
-  accent: '#19c8b9',
-  background: 'cream',
-  pattern: 'dots',
-  sidebar: 'light',
+  accent: '#3a8fd8',
+  background: 'snow',
+  pattern: 'grid',
+  sidebar: 'accent',
   radius: 'normal',
   motion: 'full',
 })

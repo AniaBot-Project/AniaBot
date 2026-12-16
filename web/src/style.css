@@ -7,8 +7,8 @@
 /* ============================================================================
    主题：animal-island（自然小岛风）
    设计令牌与组件规范取自 animal-island-vue（MIT，https://github.com/guokaigdg/animal-island-vue，
-   即 animal-island-ui 的 Vue 移植版）：奶油米白底 + 暖棕文字 + 薄荷青绿主色 +
-   圆润 pill 形态 + 像素级 3D 主按钮。
+   即 animal-island-ui 的 Vue 移植版）：默认「海盐月白」为月白纸底 + 冷灰蓝文字 + 海盐蓝主色 +
+   圆润 pill 形态 + 像素级 3D 主按钮；外观设置可整套切换。
    各页面模板仍然使用 Tailwind 工具类，这里通过「令牌 + 兼容层」统一改写，
    模板无需逐个改色（与旧版玻璃拟态兼容层同一套做法）。
    ========================================================================== */
@@ -21,54 +21,54 @@
 
 /* ============ 设计令牌 ============ */
 :root {
-  /* 主色（薄荷青绿） */
-  --accent: #19c8b9;
-  --accent-hover: #3dd4c6;
-  --accent-strong: #11a89b;
-  --accent-tint: #e6f9f6;
-  --accent-soft: rgb(25 200 185 / 0.14);
+  /* 主色（海盐蓝，默认主题「海盐月白」） */
+  --accent: #3a8fd8;
+  --accent-hover: #5aa1de;
+  --accent-strong: #2e72ad;
+  --accent-tint: #ebf4fb;
+  --accent-soft: rgb(58 143 216 / 0.14);
 
-  /* 文字（暖棕系） */
-  --ink: #5f4423;         /* 标题 */
-  --ink-body: #725d42;    /* 正文 */
-  --ink-soft: #8a7b66;    /* 次级文字 */
-  --ink-muted: #9a8b72;   /* 更浅的说明文字 */
-  --ink-disabled: #c4b89e;
-  --ink-on-dark: #f7ecd6; /* 深色块（代码 / 深色侧栏）上的文字 */
+  /* 文字（冷灰蓝系） */
+  --ink: #3f4a58;         /* 标题 */
+  --ink-body: #55636f;    /* 正文 */
+  --ink-soft: #6f7d8a;    /* 次级文字 */
+  --ink-muted: #8b98a5;   /* 更浅的说明文字 */
+  --ink-disabled: #b6c1cc;
+  --ink-on-dark: #f2f6fb; /* 深色块（代码 / 深色侧栏）上的文字 */
 
   /* 纸张：五级底色 + 输入框底色（外观设置会整套替换） */
-  --surface: #fffdf7;     /* 卡片 / 弹窗 */
-  --surface-2: #f7f3df;   /* 内嵌块 / 组件库卡片与表格 */
-  --surface-3: #f0e8d8;   /* 次级底 / 表头 */
-  --surface-4: #f5efe0;
-  --surface-5: #efe6d3;
-  --surface-6: #e7dcc4;
-  --surface-input: #fffbe7;
-  --surface-glass: rgb(255 253 247 / 0.85); /* 半透明纸张（工具条 / 表头） */
-  --surface-topbar: rgb(255 253 247 / 0.92);
-  --page-bg: #efe5cd;     /* 页面底：比纸张更深一档，卡片才浮得出来 */
+  --surface: #ffffff;     /* 卡片 / 弹窗 */
+  --surface-2: #f3f5f8;   /* 内嵌块 / 组件库卡片与表格 */
+  --surface-3: #e9edf2;   /* 次级底 / 表头 */
+  --surface-4: #f0f3f7;
+  --surface-5: #e6ebf1;
+  --surface-6: #dbe2ea;
+  --surface-input: #f8fbff;
+  --surface-glass: rgb(255 255 255 / 0.85); /* 半透明纸张（工具条 / 表头） */
+  --surface-topbar: rgb(255 255 255 / 0.92);
+  --page-bg: #e8ecf2;     /* 页面底：比纸张更深一档，卡片才浮得出来 */
 
   /* 描边 */
-  --line: #ece0c9;
-  --line-strong: #e0d2b6;
-  --line-input: #d9cdb4;
-  --line-control: #c4b89e; /* 复选框 / 滑块 / 下拉框等控件描边 */
+  --line: #e3e8ee;
+  --line-strong: #d2dae3;
+  --line-input: #c6d0da;
+  --line-control: #aab7c4; /* 复选框 / 滑块 / 下拉框等控件描边 */
 
   /* 悬浮 / 遮罩 / 代码块 */
-  --fill-subtle: rgb(114 93 66 / 0.05);
-  --fill-hover: rgb(114 93 66 / 0.07);
-  --fill-press: rgb(114 93 66 / 0.1);
-  --overlay: rgb(43 33 24 / 0.42);
-  --code-bg: #2b2118;
-  --code-ink: #f0e3c8;
+  --fill-subtle: rgb(96 112 128 / 0.05);
+  --fill-hover: rgb(96 112 128 / 0.08);
+  --fill-press: rgb(96 112 128 / 0.12);
+  --overlay: rgb(32 40 50 / 0.42);
+  --code-bg: #232a33;
+  --code-ink: #e6ecf3;
 
-  /* 图表次要系列（默认暖沙 / 琥珀，随配色方案换成同调色） */
-  --chart-2: #f7cd67;
-  --chart-2-light: #fadd92;
-  --chart-2-strong: #d9b45b;
-  --chart-3: #a88c62;
-  --chart-3-light: #bda780;
-  --chart-3-strong: #907954;
+  /* 图表次要系列（默认冷蓝灰，随配色方案换成同调色） */
+  --chart-2: #9db8d6;
+  --chart-2-light: #b5c9e0;
+  --chart-2-strong: #879eb8;
+  --chart-3: #75879c;
+  --chart-3-light: #96a4b4;
+  --chart-3-strong: #657486;
 
   /* 状态色 */
   --ok: #6fba2c;
@@ -80,8 +80,8 @@
   --danger: #e05a5a;
   --danger-ink: #d94f4f;
   --danger-soft: #ffe9e9;
-  --focus-ring: #0f9c90; /* 焦点圈跟随主题色（appearance.js 会覆盖） */
-  --focus-halo: rgb(25 200 185 / 0.3);
+  --focus-ring: #2a679c; /* 焦点圈跟随主题色（appearance.js 会覆盖） */
+  --focus-halo: rgb(58 143 216 / 0.3);
   --warn-line: #f0dfa4;
   --danger-line: #f2cccc;
 
@@ -91,35 +91,35 @@
      ========================================================================== */
 
   /* 页面底色与底纹：底色 + 两团光晕 + 壁纸图案（图案由 data-pattern 切换） */
-  --page-halo-1: radial-gradient(60rem 40rem at 2% -12%, rgb(25 200 185 / 0.12), transparent 58%);
-  --page-halo-2: radial-gradient(52rem 36rem at 98% -8%, rgb(247 205 103 / 0.18), transparent 56%);
-  --page-dot: rgb(196 184 158 / 0.3);
-  --page-pattern-a: radial-gradient(circle, var(--page-dot) 1.1px, transparent 1.1px);
-  --page-pattern-b: none;
-  --page-pattern-size: 22px 22px;
+  --page-halo-1: radial-gradient(60rem 40rem at 2% -12%, rgb(90 140 210 / 0.1), transparent 58%);
+  --page-halo-2: radial-gradient(52rem 36rem at 98% -8%, rgb(120 195 210 / 0.14), transparent 56%);
+  --page-dot: rgb(174 184 196 / 0.32);
+  --page-pattern-a: linear-gradient(90deg, var(--page-dot) 1px, transparent 1px);
+  --page-pattern-b: linear-gradient(var(--page-dot) 1px, transparent 1px);
+  --page-pattern-size: 26px 26px;
 
   /* 主题色派生色（主色 / 悬停 / 加深之外，浅底与描边由主色混合得出） */
-  --accent-active: #0f958a;
-  --accent-line: #b9ece5;
-  --accent-mid: #8fd9cf;
-  --accent-wash: rgb(25 200 185 / 0.18);
+  --accent-active: #296497;
+  --accent-line: #bcd9f2;
+  --accent-mid: #93c1ea;
+  --accent-wash: rgb(58 143 216 / 0.18);
 
   /* 导航选中项（跟随主题色；文字色按主色明暗自动取深色或白色） */
   --nav-active-bg: var(--accent);
-  --nav-active-ink: #ffffff;
+  --nav-active-ink: #3a2d1c;
   --nav-active-shadow: var(--accent-strong);
 
   /* 侧边栏（外观设置里可切换风格） */
   --sidebar-bg:
-    radial-gradient(circle, rgb(196 184 158 / 0.22) 1.1px, transparent 1.1px) 0 0 / 20px 20px,
-    linear-gradient(180deg, #fdf8ea 0%, #f8f2e0 46%, #f3ecd8 100%);
-  --sidebar-border: var(--line-strong);
-  --sidebar-ink: #87735a;
-  --sidebar-ink-strong: #5f4423;
-  --sidebar-hover-bg: rgb(255 253 247 / 0.7);
-  --sidebar-divider: rgb(114 93 66 / 0.1);
-  --sidebar-tip-bg: #2b2118;
-  --sidebar-tip-ink: #f7ecd6;
+    radial-gradient(circle, rgb(46 114 173 / 0.1) 1.1px, transparent 1.1px) 0 0 / 20px 20px,
+    linear-gradient(180deg, #f3f8fd 0%, #ebf4fb 46%, #e1eef9 100%);
+  --sidebar-border: #327bba;
+  --sidebar-ink: #1a4061;
+  --sidebar-ink-strong: #0f2538;
+  --sidebar-hover-bg: rgb(255 255 255 / 0.6);
+  --sidebar-divider: rgb(29 72 108 / 0.16);
+  --sidebar-tip-bg: #1a4061;
+  --sidebar-tip-ink: #fdf9f1;
 
   /* 圆角刻度（外观设置可切换紧凑 / 标准 / 圆润） */
   --r-card: 20px;
@@ -136,13 +136,19 @@
   --shadow-sm: 0 2px 4px 0 rgb(61 52 40 / 0.06);
   --shadow-base: 0 3px 10px 0 rgb(61 52 40 / 0.1);
   --shadow-lg: 0 8px 24px 0 rgb(61 52 40 / 0.14);
-  --shadow-3d: #bdaea0;
+  --shadow-3d: #b9c2cc;
 }
 
-/* 背景纹理：点阵（默认）/ 网格 / 纯色。
+/* 背景纹理：网格（默认）/ 点阵 / 纯色。
    必须留在 @layer 之外：上面那套 :root 令牌是「无层级」声明，而 CSS 级联里
    无层级样式优先于任何 @layer 的样式（与选择器权重无关），所以这组覆盖一旦
-   写进 @layer base 就会被 :root 里的点阵默认值压掉，切纹理看起来完全没反应。 */
+   写进 @layer base 就会被 :root 里的默认值压掉，切纹理看起来完全没反应。
+   默认是网格，因此点阵也必须写成显式的 [data-pattern="dots"] 规则。 */
+:root[data-pattern="dots"] {
+  --page-pattern-a: radial-gradient(circle, var(--page-dot) 1.1px, transparent 1.1px);
+  --page-pattern-b: none;
+  --page-pattern-size: 22px 22px;
+}
 :root[data-pattern="grid"] {
   --page-pattern-a: linear-gradient(90deg, var(--page-dot) 1px, transparent 1px);
   --page-pattern-b: linear-gradient(var(--page-dot) 1px, transparent 1px);
@@ -160,7 +166,7 @@
     text-rendering: optimizeLegibility;
   }
 
-  /* 页面底色：暖奶油底 + 极淡的青绿/鹅黄光晕 + 小岛式点阵墙纸
+  /* 页面底色：月白底 + 极淡的蓝/青晕 + 方格纸墙纸（默认主题「海盐月白」）
      三层颜色与壁纸图案都来自外观令牌，换底色 / 纹理时无需改这里 */
   body {
     font-family: var(--font-sans);
